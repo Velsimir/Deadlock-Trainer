@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.Json;
 using DeadworksManaged.Api;
 using ITimer = DeadworksManaged.Api.ITimer;
 
@@ -21,7 +20,7 @@ public sealed class AimDrill : DrillBase
     const float EscapeDistance = 330f;
     const float EscapeBelow = 250f;
     const float EscapeAbove = 350f;
-    const float SpotOutsideAllowance = 250f;
+    const float SpotInsideMargin = 30f;
     const float SpotHeightAllowance = 100f;
 
     readonly TrainerConfig _config;
@@ -34,7 +33,6 @@ public sealed class AimDrill : DrillBase
     readonly AimTarget _target;
     readonly AimMove _move;
     readonly AimLocation _location;
-    readonly ArenaVisuals _visuals = new();
 
     CCitadelPlayerPawn? _bot;
     BotMover? _mover;
@@ -82,13 +80,31 @@ public sealed class AimDrill : DrillBase
         _location = location;
 
         var flat = new Vector2(spot.X - location.Center.X, spot.Y - location.Center.Y).Length();
-        var outside = flat > location.Radius + SpotOutsideAllowance || spot.Z < location.MinZ - SpotHeightAllowance || spot.Z > location.MaxZ + SpotHeightAllowance;
+        var outside = flat > location.Radius - SpotInsideMargin || spot.Z < location.MinZ - SpotHeightAllowance || spot.Z > location.MaxZ + SpotHeightAllowance;
         _spot = outside ? location.Spot : spot;
     }
 
     public override string Name => "aim";
 
     public override int BotSlot => _botSlot;
+
+    public CCitadelPlayerController Player => _player;
+
+    public SavedSpot Spot => _spot;
+
+    public AimLocation Location => _location;
+
+    public AimTarget Target => _target;
+
+    public AimMove Move => _move;
+
+    public bool StandIn => _standIn;
+
+    public string StopReason { get; private set; } = "";
+
+    public AimResult? Result { get; private set; }
+
+    public AimResult? Best { get; private set; }
 
     public override void Start()
     {
@@ -127,7 +143,6 @@ public sealed class AimDrill : DrillBase
         IsRunning = true;
         _lastFrameMs = now;
 
-        if (_aim.BorderEnabled) _visuals.Create(_location);
         if (_aim.ZoneEnabled)
         {
             _zone = new AimZone(_aim, _location);
@@ -135,7 +150,7 @@ public sealed class AimDrill : DrillBase
         }
         UpdateCountdown(now);
 
-        _log.Line($"aim: visuals border={_visuals.Count} zone={(_zone == null ? "off" : _zone.Center.ToString())} zoneRadius={_zone?.Radius}");
+        _log.Line($"aim: visuals zone={(_zone == null ? "off" : _zone.Center.ToString())} zoneRadius={_zone?.Radius}");
         _log.Line($"aim: start location={_location.Key} hero={_target.Key} move={_move.Key} bot={EntityText.Describe(bot)} slot={_botSlot} player#{_playerIndex} spot={_spot.Position} spawn={spawn} center={mover.Center} radius={mover.Radius} duration={_aim.DurationSeconds} panels={!_chatCountdown}");
     }
 
@@ -143,6 +158,7 @@ public sealed class AimDrill : DrillBase
     {
         if (!IsRunning) return;
         IsRunning = false;
+        StopReason = reason;
 
         var now = Environment.TickCount64;
         var started = _phase == Phase.Running;
@@ -157,30 +173,25 @@ public sealed class AimDrill : DrillBase
         _log.Line($"aim: stop reason={reason} location={_location.Key} hero={_target.Key} move={_move.Key} started={started} seconds={seconds:F1} shots={_shots} hitShots={_hitShots} head={_headshots} pellets={_pelletHits} damage={_damage:F0} usercmdCalls={_usercmdCalls} segments={_mover?.Segments} jumps={_mover?.Jumps} airDashes={_mover?.AirDashes} wallTries={_mover?.WallTries} wallApproaches={_mover?.WallApproaches} wallJumps={_mover?.WallJumps} slides={_mover?.Slides} returns={_mover?.Returns} escapes={_escapes}");
         _log.Line($"aim: stop nav paths={_mover?.NavPaths} fails={_mover?.NavFails} navJumps={_mover?.NavJumps} climbs={_mover?.Climbs} highestZ={_mover?.HighestZ:F0} stuck={_mover?.Stuck} bridgeGoals={_mover?.BridgeGoals} zone inside={zonePercent:F0}% legs={_zone?.Legs} pickFails={_zone?.PickFails} speed={_zone?.Speed:F0} outsideShots={_outsideShots}");
 
-        _visuals.Remove();
         _zone?.Remove();
-        _ui.SetHud(_playerSlot, "zone_in", "");
-        _ui.SetHud(_playerSlot, "zone_out", "");
+        _ui.HideHud(_playerSlot, _hudToken);
 
-        _ui.SetHud(_playerSlot, "countdown", "");
         if (started && reason != "unload")
         {
-            if (!_standIn) SaveResult(reason, seconds, accuracy, headRate, zonePercent);
-            _ui.SetHud(_playerSlot, "timer", reason == "time" ? "Время вышло" : "Остановлено");
-            _ui.SetHud(_playerSlot, "stats", StatsLine(accuracy));
-            _ui.SetHud(_playerSlot, "result", $"{_location.Name}, {_target.Name}, {_move.Name} | точность {accuracy:F0}% | в голову {headRate:F0}% | в зоне {zonePercent:F0}%");
+            var result = new AimResult(reason, seconds, _shots, _hitShots, _headshots, _pelletHits, _damage, accuracy, headRate, zonePercent, _outsideShots, _target.Key, _move.Key, _location.Key);
+            Result = result;
+            try
+            {
+                Best = ResultStore.Best(_config.DataDir, _location.Key, _target.Key, _move.Key);
+                if (!_standIn) ResultStore.Append(_config.DataDir, result);
+            }
+            catch (IOException e)
+            {
+                _log.Line("aim: result store failed: " + e.Message);
+            }
 
-            var slot = _playerSlot;
-            var token = _hudToken;
-            var ui = _ui;
-            _timer.Once(Math.Max(1, _aim.ResultSeconds).Seconds(), () => ui.HideHud(slot, token));
-
-            if (EntityText.Safe(() => _player.IsValid))
+            if (_chatCountdown && EntityText.Safe(() => _player.IsValid))
                 Chat.PrintToChat(_player, $"[Trainer] Aim {_location.Key}/{_target.Key}/{_move.Key} {seconds:F0}s | shots {_shots} | hits {_hitShots} ({accuracy:F0}%) | headshots {_headshots} ({headRate:F0}%) | in zone {zonePercent:F0}%");
-        }
-        else
-        {
-            _ui.HideHud(_playerSlot, _hudToken);
         }
 
         if (_botSlot >= 0) Server.Kick(_botSlot);
@@ -360,37 +371,5 @@ public sealed class AimDrill : DrillBase
     {
         var total = (int)Math.Ceiling(Math.Max(0, ms) / 1000.0);
         return $"{total / 60}:{total % 60:00}";
-    }
-
-    void SaveResult(string reason, float seconds, float accuracy, float headRate, float zonePercent)
-    {
-        try
-        {
-            Directory.CreateDirectory(_config.DataDir);
-            var line = JsonSerializer.Serialize(new
-            {
-                time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                drill = Name,
-                reason,
-                seconds = MathF.Round(seconds, 1),
-                shots = _shots,
-                hitShots = _hitShots,
-                headshots = _headshots,
-                pelletHits = _pelletHits,
-                damage = MathF.Round(_damage),
-                accuracy = MathF.Round(accuracy, 1),
-                headRate = MathF.Round(headRate, 1),
-                hero = _target.Key,
-                move = _move.Key,
-                location = _location.Key,
-                zonePercent = MathF.Round(zonePercent),
-                outsideShots = _outsideShots,
-            });
-            File.AppendAllText(Path.Combine(_config.DataDir, "results.jsonl"), line + Environment.NewLine);
-        }
-        catch (IOException e)
-        {
-            _log.Line("aim: result save failed: " + e.Message);
-        }
     }
 }

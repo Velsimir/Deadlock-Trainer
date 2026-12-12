@@ -41,6 +41,12 @@ public sealed class AimDrillConfig
     public float ZoneSpeedFactor { get; set; } = 0.667f;
     public int ZoneHitGraceMs { get; set; } = 300;
 
+    public int ReturnSeconds { get; set; } = 5;
+    public float ReturnMargin { get; set; } = 20f;
+    public float FadeSeconds { get; set; } = 0.25f;
+    public float OverviewDistanceFactor { get; set; } = 1.7f;
+    public float OverviewPitch { get; set; } = 55f;
+
     public float StaminaRefill { get; set; } = 3f;
     public bool InfiniteAmmo { get; set; } = true;
 }
