@@ -32,6 +32,15 @@ public sealed class AimDrillConfig
     public float DashSlideChance { get; set; } = 0.2f;
     public int DashJumpDelayMs { get; set; } = 480;
 
+    public float LaneRadius { get; set; } = 700f;
+    public float HighLevelChance { get; set; } = 0.35f;
+    public bool BorderEnabled { get; set; } = true;
+    public bool ZoneEnabled { get; set; } = true;
+    public float ZoneRadius { get; set; } = 150f;
+    public float ZoneSpeed { get; set; } = 0f;
+    public float ZoneSpeedFactor { get; set; } = 0.667f;
+    public int ZoneHitGraceMs { get; set; } = 300;
+
     public float StaminaRefill { get; set; } = 3f;
     public bool InfiniteAmmo { get; set; } = true;
 }

@@ -10,7 +10,8 @@ public sealed class TrainerUi
     public const string HudId = "trainer_hud";
     public const string CountdownId = "trainer_countdown";
     public const string MainPage = "main";
-    public const string HeroesPage = "heroes";
+    public const string LocationsPage = "locations";
+    public const string HeroesPagePrefix = "heroes:";
     public const string MovesPagePrefix = "moves:";
 
     const string ClickEvent = "cmd";
@@ -188,11 +189,18 @@ public sealed class TrainerUi
 
     static UINode MenuLayout(string page)
     {
-        if (page == HeroesPage) return HeroesLayout();
+        if (page == LocationsPage) return LocationsLayout();
+        if (page.StartsWith(HeroesPagePrefix, StringComparison.Ordinal))
+        {
+            var location = AimCatalog.FindLocation(page[HeroesPagePrefix.Length..]);
+            if (location != null) return HeroesLayout(location);
+        }
         if (page.StartsWith(MovesPagePrefix, StringComparison.Ordinal))
         {
-            var target = AimCatalog.FindTarget(page[MovesPagePrefix.Length..]);
-            if (target != null) return MovesLayout(target);
+            var keys = page[MovesPagePrefix.Length..].Split(':');
+            var location = AimCatalog.FindLocation(keys[0]);
+            var target = keys.Length > 1 ? AimCatalog.FindTarget(keys[1]) : null;
+            if (location != null && target != null) return MovesLayout(location, target);
         }
         return MainLayout();
     }
@@ -255,19 +263,71 @@ public sealed class TrainerUi
         return root;
     }
 
-    static UINode HeroesLayout()
+    static UIButton TextCard(string id, string name, string description, string color, string command)
+    {
+        var button = UI.Button(id, "", ClickEvent, command)
+            .WithStyle("flow-children", "down")
+            .WithStyle("width", "100%")
+            .WithStyle("margin-bottom", "8px")
+            .WithStyle("padding", "12px")
+            .WithStyle("background-color", "#27313b")
+            .WithStyle("border-radius", "6px")
+            .WithHoverStyle("background-color", "#36434f")
+            .WithPressStyle("background-color", "#1b232b");
+
+        button.Add(
+            UI.Label(id + "_name", name)
+                .WithStyle("font-size", "22px")
+                .WithStyle("font-weight", "bold")
+                .WithStyle("color", color),
+            UI.Label(id + "_text", description)
+                .WithStyle("width", "100%")
+                .WithStyle("margin-top", "4px")
+                .WithStyle("font-size", "17px")
+                .WithStyle("color", "#cfd8e0"));
+        return button;
+    }
+
+    static UINode LocationsLayout()
+    {
+        var root = Window("trainer_menu_root")
+            .WithStyle("horizontal-align", "center")
+            .WithStyle("vertical-align", "center")
+            .WithStyle("width", "520px");
+
+        root.Add(Title("trainer_locations_title", "Aim: выбери локацию"));
+        foreach (var location in AimCatalog.Locations)
+            root.Add(TextCard("trainer_loc_" + location.Key, location.Name, location.Description, LocationColor(location.Key), "loc:" + location.Key));
+
+        root.Add(PlainButton("trainer_btn_back", "Назад", "back:main"));
+        root.Add(StatusLabel());
+        return root;
+    }
+
+    static string LocationColor(string key)
+    {
+        return key switch
+        {
+            "green" => "#7fd18a",
+            "yellow" => "#f2d58a",
+            "blue" => "#7fb4e5",
+            _ => "#ffffff",
+        };
+    }
+
+    static UINode HeroesLayout(AimLocation location)
     {
         var root = Window("trainer_menu_root")
             .WithStyle("horizontal-align", "center")
             .WithStyle("vertical-align", "center");
 
-        root.Add(Title("trainer_heroes_title", "Aim: выбери цель"));
+        root.Add(Title("trainer_heroes_title", $"{location.Name}: выбери цель"));
 
         var row = UI.Horizontal("trainer_heroes_row").WithStyle("margin-bottom", "12px");
         for (var i = 0; i < AimCatalog.Targets.Length; i++)
         {
             var target = AimCatalog.Targets[i];
-            var card = UI.Button("trainer_hero_" + target.Key, "", ClickEvent, "hero:" + target.Key)
+            var card = UI.Button("trainer_hero_" + target.Key, "", ClickEvent, $"hero:{location.Key}:{target.Key}")
                 .WithStyle("flow-children", "down")
                 .WithStyle("width", "224px")
                 .WithStyle("margin-right", i == AimCatalog.Targets.Length - 1 ? "0px" : "12px")
@@ -300,47 +360,27 @@ public sealed class TrainerUi
         }
 
         root.Add(row);
-        root.Add(PlainButton("trainer_btn_back", "Назад", "back:main"));
+        root.Add(PlainButton("trainer_btn_back", "Назад", "back:locations"));
         root.Add(StatusLabel());
         return root;
     }
 
-    static UINode MovesLayout(AimTarget target)
+    static UINode MovesLayout(AimLocation location, AimTarget target)
     {
         var root = Window("trainer_menu_root")
             .WithStyle("horizontal-align", "center")
             .WithStyle("vertical-align", "center")
             .WithStyle("width", "520px");
 
-        root.Add(Title("trainer_moves_title", $"{target.Name}: как двигается бот"));
+        root.Add(Title("trainer_moves_title", $"{location.Name}, {target.Name}: как двигается бот"));
 
         for (var i = 0; i < AimCatalog.Moves.Length; i++)
         {
             var move = AimCatalog.Moves[i];
-            var button = UI.Button("trainer_move_" + move.Key, "", ClickEvent, $"go:{target.Key}:{move.Key}")
-                .WithStyle("flow-children", "down")
-                .WithStyle("width", "100%")
-                .WithStyle("margin-bottom", "8px")
-                .WithStyle("padding", "12px")
-                .WithStyle("background-color", "#27313b")
-                .WithStyle("border-radius", "6px")
-                .WithHoverStyle("background-color", "#36434f")
-                .WithPressStyle("background-color", "#1b232b");
-
-            button.Add(
-                UI.Label("trainer_move_name_" + move.Key, move.Name)
-                    .WithStyle("font-size", "22px")
-                    .WithStyle("font-weight", "bold")
-                    .WithStyle("color", GradeColors[Math.Min(i, GradeColors.Length - 1)]),
-                UI.Label("trainer_move_text_" + move.Key, move.Description)
-                    .WithStyle("width", "100%")
-                    .WithStyle("margin-top", "4px")
-                    .WithStyle("font-size", "17px")
-                    .WithStyle("color", "#cfd8e0"));
-            root.Add(button);
+            root.Add(TextCard("trainer_move_" + move.Key, move.Name, move.Description, GradeColors[Math.Min(i, GradeColors.Length - 1)], $"go:{location.Key}:{target.Key}:{move.Key}"));
         }
 
-        root.Add(PlainButton("trainer_btn_back", "Назад", "back:heroes"));
+        root.Add(PlainButton("trainer_btn_back", "Назад", "back:heroes:" + location.Key));
         root.Add(StatusLabel());
         return root;
     }
@@ -360,6 +400,14 @@ public sealed class TrainerUi
             .WithStyle("font-size", "32px")
             .WithStyle("font-weight", "bold")
             .WithStyle("color", "#ffffff"));
+        box.Add(UI.Label("zone_in", "")
+            .WithStyle("font-size", "22px")
+            .WithStyle("font-weight", "bold")
+            .WithStyle("color", "#5fe884"));
+        box.Add(UI.Label("zone_out", "")
+            .WithStyle("font-size", "22px")
+            .WithStyle("font-weight", "bold")
+            .WithStyle("color", "#b0b6bc"));
         box.Add(UI.Label("stats", "")
             .WithStyle("font-size", "20px")
             .WithStyle("color", "#cfd8e0"));

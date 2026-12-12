@@ -39,10 +39,29 @@ public sealed class BotMover
     const float WallKickDistance = 380f;
     const float DashReach = 420f;
     const int PickTries = 14;
+    const int RouteTries = 4;
+    const int NavJumpCooldownMs = 700;
+    const int StuckCheckMs = 1000;
+    const float StuckDistance = 35f;
+    const float LevelProbeStep = 60f;
+    const float LevelSnapDistance = 45f;
+    const float LevelMerge = 30f;
+    const float NavOutsideAllowance = 150f;
+    const float NavArriveRadius = 40f;
+    const float NavJumpDistance = 120f;
+    const float NavMaxPathLength = 2800f;
+    const float ClimbStartDistance = 170f;
+    const float ClimbMinRise = 45f;
+    const int ClimbPressMs = 220;
+    const int ClimbCycleMs = 320;
+    const int ClimbLogs = 12;
+    const int RouteLogs = 10;
 
     readonly AimDrillConfig _config;
     readonly MoveLevel _level;
     readonly FileLog _log;
+    readonly AimLocation _location;
+    readonly bool _useNav;
     readonly Vector3 _center;
     readonly float _radius;
     readonly Random _random = new();
@@ -58,14 +77,25 @@ public sealed class BotMover
     Vector3 _wallPoint;
     Vector3 _wallNormal;
     long _maneuverStartMs;
+    NavPathFollower? _follower;
+    long _nextNavJumpMs;
+    long _nextClimbPressMs;
+    bool _routePending;
+    long _climbLogMs;
+    float _climbStartZ;
+    int _climbLogs;
+    long _stuckCheckMs;
+    Vector3 _stuckFrom;
 
-    public BotMover(AimDrillConfig config, MoveLevel level, FileLog log)
+    public BotMover(AimDrillConfig config, AimLocation location, MoveLevel level, FileLog log)
     {
         _config = config;
+        _location = location;
+        _useNav = location.UseNav;
         _level = level;
         _log = log;
-        _center = new Vector3(config.ArenaX, config.ArenaY, config.ArenaZ);
-        _radius = MathF.Max(150f, config.ArenaRadius);
+        _center = location.Center;
+        _radius = location.Radius;
         _target = _center;
     }
 
@@ -89,6 +119,22 @@ public sealed class BotMover
 
     public int WallApproaches { get; private set; }
 
+    public int NavPaths { get; private set; }
+
+    public int NavFails { get; private set; }
+
+    public int NavJumps { get; private set; }
+
+    public int Stuck { get; private set; }
+
+    public int BridgeGoals { get; private set; }
+
+    public int Climbs { get; private set; }
+
+    public float HighestZ { get; private set; } = float.MinValue;
+
+    public float OutsideAllowance => _useNav ? NavOutsideAllowance : EdgeTolerance;
+
     public Vector3 PickPoint(Vector3 playerPosition, Vector3? from = null, float minTravel = 0f)
     {
         for (var i = 0; i < PickTries; i++)
@@ -98,14 +144,88 @@ public sealed class BotMover
             var point = _center + new Vector3(MathF.Cos(angle), MathF.Sin(angle), 0f) * distance;
             if (Flat(point - playerPosition).Length() < _config.MinPlayerDistance) continue;
             if (from.HasValue && Flat(point - from.Value).Length() < minTravel) continue;
-            var nav = Nav.GetNearestPoint(point, NavSnapDistance);
-            if (!nav.HasValue || MathF.Abs(nav.Value.Z - _center.Z) > FloorTolerance) continue;
-            return nav.Value;
+            var nav = _useNav ? PickLevel(point) : FloorPoint(point);
+            if (nav.HasValue) return nav.Value;
         }
 
         var away = Flat(_center - playerPosition);
         away = away.LengthSquared() < 1f ? Vector3.UnitX : Vector3.Normalize(away);
         return _center + away * MathF.Min(_radius * 0.5f, _config.MinPlayerDistance);
+    }
+
+    Vector3? FloorPoint(Vector3 point)
+    {
+        var nav = Nav.GetNearestPoint(point, NavSnapDistance);
+        return nav.HasValue && MathF.Abs(nav.Value.Z - _center.Z) <= FloorTolerance ? nav : null;
+    }
+
+    Vector3? PickLevel(Vector3 point)
+    {
+        var levels = new List<Vector3>();
+        for (var z = _location.MinZ; z <= _location.MaxZ; z += LevelProbeStep)
+        {
+            var nav = Nav.GetNearestPoint(new Vector3(point.X, point.Y, z), LevelSnapDistance);
+            if (!nav.HasValue) continue;
+            var found = nav.Value;
+            if (found.Z < _location.MinZ || found.Z > _location.MaxZ || Flat(found - point).Length() > LevelSnapDistance) continue;
+            if (levels.Any(level => MathF.Abs(level.Z - found.Z) < LevelMerge)) continue;
+            levels.Add(found);
+        }
+
+        if (levels.Count == 0) return null;
+        var picked = levels.Count > 1 && _random.NextSingle() < _config.HighLevelChance
+            ? levels.MaxBy(level => level.Z)
+            : levels[_random.Next(levels.Count)];
+        if (picked.Z > _center.Z + 150f) BridgeGoals++;
+        return picked;
+    }
+
+    void ChooseGoal(Vector3 playerPosition, Vector3 position, float minTravel)
+    {
+        var tries = _useNav ? RouteTries : 1;
+        for (var i = 0; i < tries; i++)
+        {
+            _target = PickPoint(playerPosition, position, minTravel);
+            if (Route(position, i < tries - 1)) return;
+        }
+    }
+
+    bool Route(Vector3 position, bool mustStayInside = true)
+    {
+        _follower = null;
+        if (!_useNav) return true;
+
+        _routePending = false;
+        var start = Nav.GetNearestPoint(position, 150f);
+        if (!start.HasValue)
+        {
+            _routePending = true;
+            return true;
+        }
+
+        var path = Nav.FindPath(start.Value, _target, 0, false, true);
+        if (path == null || (mustStayInside && !PathInside(path)))
+        {
+            NavFails++;
+            if (NavFails <= RouteLogs) _log.Line($"move: route failed from={position.X:F0},{position.Y:F0},{position.Z:F0} start={start} goal={_target.X:F0},{_target.Y:F0},{_target.Z:F0} path={(path == null ? "none" : $"{path.Length:F0} via " + string.Join(" > ", path.Waypoints.Select(w => $"{w.Position.X:F0},{w.Position.Y:F0},{w.Position.Z:F0}")))}");
+            return false;
+        }
+
+        NavPaths++;
+        _follower = new NavPathFollower(path, NavArriveRadius);
+        return true;
+    }
+
+    bool PathInside(NavPath path)
+    {
+        if (path.Length > NavMaxPathLength) return false;
+        foreach (var waypoint in path.Waypoints.Skip(1))
+        {
+            var point = waypoint.Position;
+            if (Flat(point - _center).Length() > _radius + NavOutsideAllowance - 40f) return false;
+            if (point.Z < _location.MinZ - 60f || point.Z > _location.MaxZ + 80f) return false;
+        }
+        return true;
     }
 
     public void Apply(CCitadelUserCmdPB usercmd, CCitadelPlayerPawn bot, CCitadelPlayerPawn player)
@@ -114,7 +234,19 @@ public sealed class BotMover
         var position = bot.Position;
         var fromCenter = Flat(position - _center).Length();
 
-        if (_maneuver == Maneuver.None && fromCenter > _radius + EdgeTolerance)
+        if (_useNav && now >= _stuckCheckMs)
+        {
+            if (_stuckCheckMs != 0 && _maneuver == Maneuver.None && Flat(position - _stuckFrom).Length() < StuckDistance)
+            {
+                Stuck++;
+                _segmentEndMs = 0;
+                _holdTargetUntilMs = 0;
+            }
+            _stuckCheckMs = now + StuckCheckMs;
+            _stuckFrom = position;
+        }
+
+        if (_maneuver == Maneuver.None && fromCenter > _radius + OutsideAllowance)
         {
             if (!_returning) BeginReturn(now, position);
         }
@@ -130,6 +262,50 @@ public sealed class BotMover
             NextSegment(now, bot, position, player.Position);
 
         RunProbes(now, bot);
+        if (position.Z > HighestZ) HighestZ = position.Z;
+        if (_climbLogMs != 0 && now >= _climbLogMs)
+        {
+            if (_climbLogs++ < ClimbLogs) _log.Line($"move: climb from z={_climbStartZ:F0} to z={position.Z:F0} ground={bot.IsOnGround} target={_target.Z:F0}");
+            _climbLogMs = 0;
+        }
+
+        if (_routePending && _maneuver == Maneuver.None && bot.IsOnGround) Route(position);
+
+        var steer = _target;
+        if (_follower != null)
+        {
+            var next = _follower.Update(position);
+            if (next.HasValue)
+            {
+                steer = next.Value;
+                var climbing = steer.Z > position.Z + ClimbMinRise;
+                if (climbing && Flat(steer - position).Length() < ClimbStartDistance)
+                {
+                    if (now >= _nextClimbPressMs)
+                    {
+                        _nextClimbPressMs = now + ClimbCycleMs;
+                        Schedule(JumpButtons, now, ClimbPressMs);
+                    }
+                    if (_climbLogMs == 0)
+                    {
+                        Climbs++;
+                        _climbLogMs = now + 2500;
+                        _climbStartZ = position.Z;
+                    }
+                    _segmentEndMs = Math.Max(_segmentEndMs, now + 1500);
+                }
+                else if (bot.IsOnGround && now >= _nextNavJumpMs && _follower.ShouldJump(position, NavJumpDistance))
+                {
+                    NavJumps++;
+                    _nextNavJumpMs = now + NavJumpCooldownMs;
+                    Schedule(JumpButtons, now, JumpHoldMs);
+                }
+            }
+            else
+            {
+                _follower = null;
+            }
+        }
 
         ulong buttons = 0;
         var jump = false;
@@ -146,7 +322,7 @@ public sealed class BotMover
             buttons |= (ulong)press.Button;
         }
 
-        Bots.SetMoveInput(usercmd, bot, _target, player.EyePosition, jump);
+        Bots.SetMoveInput(usercmd, bot, steer, player.EyePosition, jump);
 
         if (buttons == 0) return;
         usercmd.Base ??= new CBaseUserCmdPB();
@@ -158,12 +334,18 @@ public sealed class BotMover
     {
         Returns++;
         _returning = true;
+        _follower = null;
         _holdTargetUntilMs = 0;
         _presses.Clear();
         var inward = Flat(_center - position);
         inward = inward.LengthSquared() < 1f ? Vector3.UnitX : Vector3.Normalize(inward);
         _target = _center - inward * (_radius * 0.4f);
         _segmentEndMs = now + ReturnSegmentMs;
+        if (!_useNav) return;
+
+        _target = Nav.GetNearestPoint(_center, 200f) ?? _center;
+        _segmentEndMs = now + _config.TravelMaxMs;
+        Route(position, false);
     }
 
     void NextSegment(long now, CCitadelPlayerPawn bot, Vector3 position, Vector3 playerPosition)
@@ -183,12 +365,12 @@ public sealed class BotMover
 
         if (_random.NextSingle() < _config.TravelChance)
         {
-            _target = PickPoint(playerPosition, position, _radius * 0.7f);
-            _segmentEndMs = now + _config.TravelMaxMs;
+            ChooseGoal(playerPosition, position, _radius * 0.7f);
+            _segmentEndMs = now + (_useNav ? _config.TravelMaxMs * 2 : _config.TravelMaxMs);
         }
         else
         {
-            _target = PickPoint(playerPosition, position, 120f);
+            ChooseGoal(playerPosition, position, 120f);
             _segmentEndMs = now + _random.Next(_config.SegmentMinMs, Math.Max(_config.SegmentMinMs + 1, _config.SegmentMaxMs));
         }
 
@@ -201,6 +383,8 @@ public sealed class BotMover
         if (_random.NextSingle() >= _config.AirDashChance) return;
 
         AirDashes++;
+        _follower = null;
+        _routePending = false;
         _target = InwardPoint(position, DashReach);
         _segmentEndMs = Math.Max(_segmentEndMs, now + AirDashDelayMs + 500);
         Schedule(DashButton, now + AirDashDelayMs, DashHoldMs);
@@ -211,6 +395,8 @@ public sealed class BotMover
     {
         Slides++;
         var delay = Math.Max(0, _config.DashJumpDelayMs);
+        _follower = null;
+        _routePending = false;
         _target = InwardPoint(position, _radius * 2f);
         _segmentEndMs = now + delay + DashSlideSegmentMs;
         _holdTargetUntilMs = _segmentEndMs;
@@ -241,6 +427,8 @@ public sealed class BotMover
             if (Flat(hit - _center).Length() > _radius + WallOutsideAllowance) continue;
 
             WallApproaches++;
+            _follower = null;
+            _routePending = false;
             _maneuver = Maneuver.WallApproach;
             _maneuverStartMs = now;
             _wallPoint = hit;
@@ -281,6 +469,8 @@ public sealed class BotMover
         var offset = Flat(kick - _center);
         if (offset.Length() > _radius - EdgeMargin) kick = _center + Vector3.Normalize(offset) * (_radius - EdgeMargin);
         _target = new Vector3(kick.X, kick.Y, _center.Z);
+        _follower = null;
+        _routePending = false;
         _presses.Clear();
         Schedule(JumpButtons, now + 20, JumpHoldMs);
         AddProbe("walljump", now + 20, now + 220);

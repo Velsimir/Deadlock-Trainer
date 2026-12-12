@@ -4,3 +4,4 @@ obj/
 *.user
 logs/
 data/
+launcher/

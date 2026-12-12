@@ -31,7 +31,27 @@
 
 - Сборка и деплой: `dotnet build src/DeadlockTrainer/DeadlockTrainer.csproj` — DLL копируется в
   `managed\plugins`, работающий сервер подхватывает её без рестарта (hot-reload).
-- Сервер: `run-server.bat`. Клиент: консоль Deadlock → `connect localhost:27067`.
+- Лаунчер: `src/DeadlockTrainer.Launcher/` (WinForms, `net10.0-windows`). Публикация:
+  `dotnet publish src/DeadlockTrainer.Launcher/DeadlockTrainer.Launcher.csproj -c Release -o launcher`
+  (папка `launcher/` вне git, на рабочем столе ярлык «Deadlock Trainer»). Он пишет `data/launch.json`
+  с режимом, поднимает `deadworks.exe`, ждёт UDP 27067, запускает игру
+  `steam.exe -applaunch 1422450 +connect 127.0.0.1:27067` и выключает сервер после выхода из игры.
+  Плагин (`PollLaunch`) ждёт игрока с героем и открывает меню режима. Режимы — `TrainingMode.All`.
+  Игра уже открыта — `GameConsole` выводит её окно вперёд, жмёт клавишу консоли (`ConsoleKey`, F7),
+  вставляет `connect` из буфера и Enter; вход подтверждает `data/state.json` (`humans`, плагин пишет
+  раз в секунду). Не зашёл за 30 с — предлагает перезапуск игры. Через Steam (`-applaunch`,
+  `steam://run`, `steam://connect`) открытая игра `+connect` не принимает — проверено.
+  Журнал лаунчера: `logs/launcher.log`.
+- Панели в клиенте есть только если в `game/citadel/gameinfo.gi` (раздел `SearchPaths`) стоит блок
+  `// Deadworks Launcher - Start … End` (`Game citadel/deadworks_mods`, `Mod citadel`, `Write citadel`,
+  `addonroot citadel/deadworks_addons`) и лежит `citadel/deadworks_mods/pak01_dir.vpk`. Обновление игры
+  и проверка файлов Steam блок стирают, Deadlock Mod Manager переписывает раздел. `GameInfoPatcher`
+  (копия логики `launcher/src-tauri/src/gameinfo.rs` из Deadworks) дописывает блок перед запуском,
+  копия — `gameinfo.gi.deadworks.bak`. Игра читает файл при старте: запущена раньше правки — лаунчер
+  предлагает перезапуск. Без панелей плагин через 8 с после выбора героя чистит карту, переносит в
+  мид и пишет подсказку в чат. `data/state.json`: `humans`, `hero`, `panels`.
+  Картинка окна без показа: `DeadlockTrainerLauncher.exe --screenshot <png>`; автозапуск: `--launch aim`.
+- Вручную: сервер `run-server.bat`, клиент — консоль Deadlock → `connect localhost:27067`.
 - Команды плагина: `/имя` или `!имя` в чате, `dw_имя` в консоли. Служебные: `dw_plugin list`,
   `dw_reloadconfig <Plugin>`, `dw_help`.
 - Путь к игре переопределяется свойством MSBuild `DeadlockDir`.
@@ -41,6 +61,8 @@
 - Перед использованием API — проверить имя в `DeadworksManaged.Api.xml` / `DeadworksManaged.Game.xml`
   (grep по `name="`), не писать по памяти и не доверять сайту вслепую.
 - Перед работой с попаданиями, парри, сферами душ, ботами и HUD — прочитай `Docs/Claude/DEADWORKS_API.md`.
+- Aim-тренировка (локации с координатами, границы и зона из лучей, движение бота по навигации,
+  самопроверка без игрока командой `selftest`) — `Docs/Claude/AIM_DRILL.md`.
 - Каждое упражнение — отдельный класс с общим интерфейсом (старт, сброс, тик, итог); числа — в конфиге.
 
 ## Состояние

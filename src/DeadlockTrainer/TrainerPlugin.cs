@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using DeadlockTrainer.Drills;
 using DeadworksManaged.Api;
@@ -13,6 +14,9 @@ public class TrainerPlugin : DeadworksPluginBase
     const float FrontSpawnDistance = 450f;
     const float SurfaceBackoff = 48f;
     const float NavSnapDistance = 400f;
+    const int LaunchReadyPolls = 3;
+    const int LaunchNoPanelPolls = 8;
+    const int LaunchStaleMinutes = 30;
 
     static readonly Regex OrbNames = new("orb|xp|soul|gold|currency", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex ParryNames = new("parr|stun|melee", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -24,8 +28,11 @@ public class TrainerPlugin : DeadworksPluginBase
     MapCleaner _cleaner = null!;
     TrainerUi _ui = null!;
     DrillBase? _drill;
+    int _launchReadyPolls;
+    int _launchNoPanelPolls;
     AimTarget _lastTarget = AimCatalog.Targets[^1];
     AimMove _lastMove = AimCatalog.Moves[1];
+    AimLocation? _lastLocation;
 
     [PluginConfig]
     public TrainerConfig Config { get; set; } = new();
@@ -40,11 +47,12 @@ public class TrainerPlugin : DeadworksPluginBase
         _spawnLog = new FileLog(Path.Combine(Config.LogDir, "spawn.log"));
         _drillLog = new FileLog(Path.Combine(Config.LogDir, "drill.log"));
         _cleaner = new MapCleaner(_drillLog, Timer);
+        AimCatalog.Configure(Config);
         _ui = new TrainerUi(_drillLog, OnUiCommand);
 
         _hooks.Add(NetMessages.HookOutgoing<CCitadelUserMessage_BulletHit>(OnBulletHitMessage));
         _hooks.Add(NetMessages.HookOutgoing<CCitadelUserMessage_Damage>(OnDamageMessage));
-        _hooks.Add(Timer.Every(1.Seconds(), PollRemote));
+        _hooks.Add(Timer.Every(1.Seconds(), Poll));
         _drillLog.Line($"plugin: loaded reload={isReload}");
         Console.WriteLine($"[Trainer] loaded, reload={isReload}");
     }
@@ -74,21 +82,21 @@ public class TrainerPlugin : DeadworksPluginBase
         if (reply.Length > 0) caller.Reply(reply);
     }
 
-    [Command("drill", Description = "Start or stop a drill: /drill aim [abrams|venator|haze] [easy|medium|hard], /drill stop")]
-    public void Drill(Caller caller, string action = "", string hero = "", string level = "")
+    [Command("drill", Description = "Start or stop a drill: /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue], /drill stop")]
+    public void Drill(Caller caller, string action = "", string hero = "", string level = "", string location = "")
     {
         var player = RequirePlayer(caller);
         switch (action.ToLowerInvariant())
         {
             case "aim":
-                caller.Reply(Run($"drill aim {hero} {level}", () => StartAim(player, hero, level)));
+                caller.Reply(Run($"drill aim {hero} {level} {location}", () => StartAim(player, hero, level, location)));
                 break;
             case "stop":
                 caller.Reply(Run("drill stop", StopDrill));
                 break;
             default:
                 _drillLog.Line($"cmd: drill [{action}] -> help");
-                caller.Reply("Упражнения: /drill aim [abrams|venator|haze] [easy|medium|hard] | /drill stop | меню: /menu");
+                caller.Reply("Упражнения: /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue] | /drill stop | меню: /menu");
                 break;
         }
     }
@@ -266,20 +274,31 @@ public class TrainerPlugin : DeadworksPluginBase
         switch (parts[0])
         {
             case "pick":
-                _ui.ShowMenuPage(slot, TrainerUi.HeroesPage);
+                _ui.ShowMenuPage(slot, TrainerUi.LocationsPage);
+                return "";
+            case "loc":
+                var place = AimCatalog.FindLocation(Part(parts, 1)) ?? throw new CommandException("Неизвестная локация");
+                _ui.ShowMenuPage(slot, TrainerUi.HeroesPagePrefix + place.Key);
                 return "";
             case "hero":
-                var picked = AimCatalog.FindTarget(Part(parts, 1)) ?? throw new CommandException("Неизвестный герой");
-                _ui.ShowMenuPage(slot, TrainerUi.MovesPagePrefix + picked.Key);
+                var where = AimCatalog.FindLocation(Part(parts, 1)) ?? throw new CommandException("Неизвестная локация");
+                var picked = AimCatalog.FindTarget(Part(parts, 2)) ?? throw new CommandException("Неизвестный герой");
+                _ui.ShowMenuPage(slot, $"{TrainerUi.MovesPagePrefix}{where.Key}:{picked.Key}");
                 return "";
             case "back":
-                _ui.ShowMenuPage(slot, Part(parts, 1) == "heroes" ? TrainerUi.HeroesPage : TrainerUi.MainPage);
+                var page = Part(parts, 1) switch
+                {
+                    "locations" => TrainerUi.LocationsPage,
+                    "heroes" => TrainerUi.HeroesPagePrefix + Part(parts, 2),
+                    _ => TrainerUi.MainPage,
+                };
+                _ui.ShowMenuPage(slot, page);
                 return "";
             case "go":
-                return StartAim(player, Part(parts, 1), Part(parts, 2));
+                return StartAim(player, Part(parts, 2), Part(parts, 3), Part(parts, 1));
             case "aim":
             case "repeat":
-                return StartAim(player, "", "");
+                return StartAim(player, "", "", "");
             case "stop":
                 return StopDrill();
             case "clean":
@@ -338,8 +357,9 @@ public class TrainerPlugin : DeadworksPluginBase
         return open && !_ui.HasPanels(slot) ? "Меню отправлено, но клиент не сообщил о поддержке панелей Deadworks" : "";
     }
 
-    string StartAim(CCitadelPlayerController player, string heroKey, string moveKey)
+    string StartAim(CCitadelPlayerController player, string heroKey, string moveKey, string locationKey)
     {
+        var location = locationKey.Length == 0 ? _lastLocation ?? AimCatalog.Locations[0] : AimCatalog.FindLocation(locationKey) ?? throw new CommandException("Локации: mid, green, yellow, blue");
         var target = heroKey.Length == 0 ? _lastTarget : AimCatalog.FindTarget(heroKey) ?? throw new CommandException("Герои: abrams, venator, haze");
         var move = moveKey.Length == 0 ? _lastMove : AimCatalog.FindMove(moveKey) ?? throw new CommandException("Уровни: easy, medium, hard");
 
@@ -348,12 +368,13 @@ public class TrainerPlugin : DeadworksPluginBase
         _ui.CloseMenu(player.Slot);
         if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
 
-        var drill = new AimDrill(Config, player, Timer, _drillLog, _ui, SavedSpot.Load(SpotPath) ?? Config.MidSpot, target, move);
+        var drill = new AimDrill(Config, player, Timer, _drillLog, _ui, SavedSpot.Load(SpotPath) ?? location.Spot, target, move, location);
         drill.Start();
         _drill = drill;
         _lastTarget = target;
         _lastMove = move;
-        return $"Aim: {target.Name}, {move.Name}. Отсчёт {Config.Aim.CountdownSeconds}, затем {Config.Aim.DurationSeconds} с";
+        _lastLocation = location;
+        return $"Aim: {location.Name}, {target.Name}, {move.Name}. Отсчёт {Config.Aim.CountdownSeconds}, затем {Config.Aim.DurationSeconds} с";
     }
 
     string StopDrill()
@@ -441,6 +462,101 @@ public class TrainerPlugin : DeadworksPluginBase
         return trooper == null ? "Крип не создан" : $"Крип создан ({mode})";
     }
 
+    void Poll()
+    {
+        WriteState();
+        PollRemote();
+        PollLaunch();
+    }
+
+    void WriteState()
+    {
+        var humans = Players.GetAllControllers().Where(c => !c.IsBot).ToList();
+        var hero = humans.Any(c => EntityText.Safe(() => c.GetHeroPawn()) != null);
+        var panels = humans.Any(c => _ui.HasPanels(c.Slot));
+        try
+        {
+            File.WriteAllText(Path.Combine(Config.DataDir, "state.json"), $"{{\"humans\":{humans.Count},\"hero\":{(hero ? "true" : "false")},\"panels\":{(panels ? "true" : "false")}}}");
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    void PollLaunch()
+    {
+        var path = Path.Combine(Config.DataDir, "launch.json");
+        if (!File.Exists(path))
+        {
+            _launchReadyPolls = 0;
+            _launchNoPanelPolls = 0;
+            return;
+        }
+
+        var human = Players.GetAllControllers().FirstOrDefault(c => !c.IsBot);
+        var pawn = human == null ? null : EntityText.Safe(() => human.GetHeroPawn());
+        if (human == null || pawn == null || pawn.Health <= 0)
+        {
+            _launchReadyPolls = 0;
+            _launchNoPanelPolls = 0;
+            return;
+        }
+
+        var panels = _ui.HasPanels(human.Slot);
+        if (panels)
+        {
+            if (++_launchReadyPolls < LaunchReadyPolls) return;
+        }
+        else
+        {
+            _launchReadyPolls = 0;
+            if (++_launchNoPanelPolls < LaunchNoPanelPolls) return;
+        }
+        _launchReadyPolls = 0;
+        _launchNoPanelPolls = 0;
+
+        string mode;
+        try
+        {
+            var stale = DateTime.Now - File.GetLastWriteTime(path) > TimeSpan.FromMinutes(LaunchStaleMinutes);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            mode = document.RootElement.TryGetProperty("mode", out var value) ? value.GetString() ?? "" : "";
+            File.Delete(path);
+            if (stale)
+            {
+                _drillLog.Line($"launch: stale request [{mode}] dropped");
+                return;
+            }
+        }
+        catch (IOException)
+        {
+            return;
+        }
+        catch (JsonException)
+        {
+            File.Delete(path);
+            return;
+        }
+
+        Run("launch " + mode, () => ApplyLaunch(human, mode, panels));
+    }
+
+    string ApplyLaunch(CCitadelPlayerController player, string mode, bool panels)
+    {
+        var slot = player.Slot;
+        if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
+        TeleportToMid(player);
+        if (!panels)
+        {
+            Chat.PrintToChat(player, "Trainer: меню недоступно — игра запущена без панелей Deadworks.");
+            Chat.PrintToChat(player, "Старт из чата: /drill aim haze hard (abrams|venator|haze, easy|medium|hard)");
+            return "без панелей: перенос в мид, подсказка в чат";
+        }
+        if (!_ui.IsMenuOpen(slot)) _ui.ToggleMenu(slot);
+        _ui.ShowMenuPage(slot, mode == "aim" ? TrainerUi.LocationsPage : TrainerUi.MainPage);
+        return mode == "aim" ? "меню выбора локации открыто" : "главное меню открыто";
+    }
+
     void PollRemote()
     {
         var path = Path.Combine(Config.DataDir, "remote.txt");
@@ -479,6 +595,84 @@ public class TrainerPlugin : DeadworksPluginBase
         {
             ScanArena();
             return "ok";
+        }
+
+        if (words[0] == "dump")
+        {
+            foreach (var group in Entities.All.GroupBy(e => EntityText.Safe(() => e.DesignerName) ?? "?").OrderBy(g => g.Key))
+                _drillLog.Line($"dump: {group.Key} x{group.Count()}");
+            return "ok";
+        }
+
+        if (words[0] == "lanes")
+        {
+            _drillLog.Line("lanes: enum " + string.Join(", ", Enum.GetValues<LaneColor>().Select(v => $"{v}={(int)v}")));
+            foreach (var rope in Entities.ByClass<CCitadelZiplinePath>())
+                _drillLog.Line($"lanes: rope #{rope.EntityIndex} lane={rope.Lane} pos={rope.Position}");
+            foreach (var group in Entities.ByClass<CNPC_Trooper>().GroupBy(t => t.Lane))
+                _drillLog.Line($"lanes: troopers lane={group.Key} count={group.Count()} avgX={group.Average(t => t.Position.X):F0} minX={group.Min(t => t.Position.X):F0} maxX={group.Max(t => t.Position.X):F0}");
+            return "ok";
+        }
+
+        if (words[0] == "navscan")
+        {
+            var cx = float.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture);
+            var cy = float.Parse(words[2], System.Globalization.CultureInfo.InvariantCulture);
+            var half = words.Length > 3 ? int.Parse(words[3]) : 1000;
+            var step = words.Length > 4 ? int.Parse(words[4]) : 100;
+            var lines = new List<string>();
+            for (var x = -half; x <= half; x += step)
+            {
+                for (var y = -half; y <= half; y += step)
+                {
+                    var levels = new SortedSet<int>();
+                    for (var z = -1000f; z <= 1400f; z += 60f)
+                    {
+                        var nav = Nav.GetNearestPoint(new Vector3(cx + x, cy + y, z), 45f);
+                        if (nav.HasValue && MathF.Abs(nav.Value.X - (cx + x)) < 30f && MathF.Abs(nav.Value.Y - (cy + y)) < 30f) levels.Add((int)MathF.Round(nav.Value.Z / 8f) * 8);
+                    }
+                    lines.Add($"{cx + x:F0} {cy + y:F0} {string.Join(",", levels)}");
+                }
+            }
+            File.WriteAllLines(Path.Combine(Config.DataDir, $"navscan_{words[1]}_{words[2]}.txt"), lines);
+            return "ok " + lines.Count;
+        }
+
+        if (words[0] == "selftest")
+        {
+            var place = AimCatalog.FindLocation(arg) ?? throw new CommandException("unknown location");
+            var stand = Bots.Add(Heroes.Haze, 2, place.Spot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
+            var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
+            return StartAim(controller, words.Length > 2 ? words[2] : "", words.Length > 3 ? words[3] : "", place.Key);
+        }
+
+        if (words[0] == "stopdrill") return StopDrill();
+        if (words[0] == "kickbots") return KickBots();
+
+        if (words[0] == "path")
+        {
+            var v = words.Skip(1).Select(w => float.Parse(w, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            var from = Nav.GetNearestPoint(new Vector3(v[0], v[1], v[2]), 80f);
+            var to = Nav.GetNearestPoint(new Vector3(v[3], v[4], v[5]), 80f);
+            if (!from.HasValue || !to.HasValue) return $"no nav point from={from} to={to}";
+            var path = Nav.FindPath(from.Value, to.Value, 0, false, true);
+            if (path == null) return "no path";
+            _drillLog.Line($"path: length={path.Length:F0} " + string.Join(" > ", path.Waypoints.Select(w => $"{w.Position.X:F0},{w.Position.Y:F0},{w.Position.Z:F0}:{w.Traverse}")));
+            return "ok " + path.Waypoints.Count;
+        }
+
+        if (words[0] == "ents")
+        {
+            var shown = 0;
+            foreach (var entity in Entities.All)
+            {
+                var name = EntityText.Safe(() => entity.DesignerName) ?? "";
+                if (!name.Contains(arg, StringComparison.OrdinalIgnoreCase)) continue;
+                if (++shown > 120) break;
+                var lane = entity is CCitadelZiplinePath rope ? " lane=" + rope.Lane : "";
+                _drillLog.Line($"ents: {name} #{entity.EntityIndex} team={EntityText.Safe(() => (int?)entity.TeamNum)} pos={EntityText.Safe(() => entity.Position.ToString())}{lane}");
+            }
+            return "ok " + shown;
         }
 
         var human = Players.GetAllControllers().FirstOrDefault(c => !c.IsBot) ?? throw new CommandException("no human player connected");
