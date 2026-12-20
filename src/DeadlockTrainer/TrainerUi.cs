@@ -18,7 +18,7 @@ public sealed record ResultsView(string Setup, string Status, bool Complete, boo
             ("В голову", Percent(now.HeadRate), best == null ? None : Percent(best.HeadRate)),
             ("Попадания / выстрелы", $"{now.HitShots} / {now.Shots}", best == null ? None : $"{best.HitShots} / {best.Shots}"),
             ("Урон", $"{now.Damage:F0}", best == null ? None : $"{best.Damage:F0}"),
-            ("Время в зоне", Percent(now.ZonePercent), best == null || best.ZonePercent < 0f ? None : Percent(best.ZonePercent)),
+            ("Время в зоне", now.ZonePercent < 0f ? None : Percent(now.ZonePercent), best == null || best.ZonePercent < 0f ? None : Percent(best.ZonePercent)),
             ("Длительность", $"{now.Seconds:F0} с", best == null ? None : $"{best.Seconds:F0} с"),
         };
 

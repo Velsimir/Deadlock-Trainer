@@ -136,7 +136,7 @@ public sealed class AimSession
         camera.Lerp(CameraSetting.Distance, view.Distance, view.Distance, CameraHoldSeconds, context: CameraContext);
         _player.SetCameraAngles(view.Pitch, view.Yaw, 0f);
         _overview = true;
-        _log.Line($"session: overview {_location.Key} distance={view.Distance:F0} pitch={view.Pitch:F0} yaw={view.Yaw:F0} visible={view.Visible}/{view.Checked} clear={view.ClearLine}");
+        _log.Line($"session: overview {_location.Key} distance={view.Distance:F0} pitch={view.Pitch:F0} yaw={view.Yaw:F0} height={view.Height:F0} visible={view.Visible}/{view.Checked} clear={view.ClearLine}");
         return view;
     }
 

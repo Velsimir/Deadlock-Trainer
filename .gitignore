@@ -5,3 +5,5 @@ obj/
 logs/
 data/
 launcher/
+target/
+dist/

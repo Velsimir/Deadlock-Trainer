@@ -46,6 +46,7 @@ public class TrainerPlugin : DeadworksPluginBase
 
     public override void OnLoad(bool isReload)
     {
+        TrainerPaths.Apply(Config);
         _probe = new ProbeLog(Path.Combine(Config.LogDir, "probe.log"));
         _spawnLog = new FileLog(Path.Combine(Config.LogDir, "spawn.log"));
         _drillLog = new FileLog(Path.Combine(Config.LogDir, "drill.log"));
@@ -61,6 +62,11 @@ public class TrainerPlugin : DeadworksPluginBase
         _hooks.Add(Timer.Every(1.Seconds(), Poll));
         _drillLog.Line($"plugin: loaded reload={isReload}");
         Console.WriteLine($"[Trainer] loaded, reload={isReload}");
+    }
+
+    public override void OnConfigReloaded()
+    {
+        TrainerPaths.Apply(Config);
     }
 
     public override void OnUnload()
@@ -809,7 +815,13 @@ public class TrainerPlugin : DeadworksPluginBase
             foreach (var place in AimCatalog.Locations)
             {
                 var view = OverviewCamera.For(place, Config.Aim);
-                _drillLog.Line($"overview: {place.Key} distance={view.Distance:F0} pitch={view.Pitch:F0} yaw={view.Yaw:F0} visible={view.Visible}/{view.Checked} clear={view.ClearLine}");
+                _drillLog.Line($"overview: {place.Key} distance={view.Distance:F0} pitch={view.Pitch:F0} yaw={view.Yaw:F0} height={view.Height:F0} visible={view.Visible}/{view.Checked} clear={view.ClearLine}");
+                if (words.Length > 1 && words[1] == "all")
+                    foreach (var group in OverviewCamera.Candidates(place, Config.Aim).GroupBy(c => (c.View.Pitch, c.EyeDistance)))
+                    {
+                        var top = group.MaxBy(c => c.Score)!;
+                        _drillLog.Line($"overview:   {place.Key} pitch={top.View.Pitch:F0} eye={top.EyeDistance:F0} yaw={top.View.Yaw:F0} height={top.View.Height:F0} camera={top.View.Distance:F0} visible={top.View.Visible} clear={top.View.ClearLine} score={top.Score:F1}");
+                    }
             }
             return "ok";
         }

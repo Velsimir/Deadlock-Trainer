@@ -37,6 +37,8 @@ public sealed class TrainerSession
         _settings = settings;
     }
 
+    public event Action? GameInfoPatched;
+
     public bool ServerRunning => OurServers().Count > 0;
 
     public bool GameRunning => Process.GetProcessesByName(GameProcessName).Length > 0;
@@ -197,7 +199,9 @@ public sealed class TrainerSession
     void EnsureGameFiles(Action<string> report)
     {
         if (!_settings.PatchGameInfo) return;
-        if (GameInfoPatcher.EnsurePatched(_settings.DeadlockDir)) report("В gameinfo.gi добавлен блок Deadworks для панелей.");
+        if (!GameInfoPatcher.EnsurePatched(_settings.DeadlockDir)) return;
+        GameInfoPatched?.Invoke();
+        report("В gameinfo.gi добавлен блок Deadworks для панелей.");
     }
 
     bool GameStartedBeforePatch()
@@ -235,7 +239,7 @@ public sealed class TrainerSession
         var deadline = DateTime.UtcNow.AddSeconds(_settings.ServerTimeoutSeconds);
         while (!ServerListening)
         {
-            if (!ServerRunning) throw new InvalidOperationException("Сервер закрылся во время запуска. Открой его окно через run-server.bat и посмотри ошибку.");
+            if (!ServerRunning) throw new InvalidOperationException("Сервер закрылся во время запуска. После патча игры нужен новый Deadworks — проверь ссылку обновления внизу окна.");
             if (DateTime.UtcNow > deadline) throw new TimeoutException("Сервер не поднялся за отведённое время.");
             report($"Сервер загружает карту… (ещё до {(int)(deadline - DateTime.UtcNow).TotalSeconds} с)");
             await Task.Delay(1000, cancel);

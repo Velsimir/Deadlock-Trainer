@@ -143,7 +143,7 @@ public sealed class AimDrill : DrillBase
         IsRunning = true;
         _lastFrameMs = now;
 
-        if (_aim.ZoneEnabled)
+        if (_aim.ZoneEnabled && (_aim.ZoneOnLanes || !_location.UseNav))
         {
             _zone = new AimZone(_aim, _location);
             _zone.Create(_spot.Position);
@@ -168,7 +168,7 @@ public sealed class AimDrill : DrillBase
 
         if (started && _aim.InfiniteAmmo) Server.ExecuteCommand("sv_infinite_ammo 0");
 
-        var zonePercent = _zone != null && seconds > 0f ? Math.Clamp(_zoneMs / 10f / seconds, 0f, 100f) : 100f;
+        var zonePercent = _zone == null ? -1f : seconds > 0f ? Math.Clamp(_zoneMs / 10f / seconds, 0f, 100f) : 100f;
 
         _log.Line($"aim: stop reason={reason} location={_location.Key} hero={_target.Key} move={_move.Key} started={started} seconds={seconds:F1} shots={_shots} hitShots={_hitShots} head={_headshots} pellets={_pelletHits} damage={_damage:F0} usercmdCalls={_usercmdCalls} segments={_mover?.Segments} jumps={_mover?.Jumps} airDashes={_mover?.AirDashes} wallTries={_mover?.WallTries} wallApproaches={_mover?.WallApproaches} wallJumps={_mover?.WallJumps} slides={_mover?.Slides} returns={_mover?.Returns} escapes={_escapes}");
         _log.Line($"aim: stop nav paths={_mover?.NavPaths} fails={_mover?.NavFails} navJumps={_mover?.NavJumps} climbs={_mover?.Climbs} highestZ={_mover?.HighestZ:F0} stuck={_mover?.Stuck} bridgeGoals={_mover?.BridgeGoals} zone inside={zonePercent:F0}% legs={_zone?.Legs} pickFails={_zone?.PickFails} speed={_zone?.Speed:F0} outsideShots={_outsideShots}");
@@ -191,7 +191,7 @@ public sealed class AimDrill : DrillBase
             }
 
             if (_chatCountdown && EntityText.Safe(() => _player.IsValid))
-                Chat.PrintToChat(_player, $"[Trainer] Aim {_location.Key}/{_target.Key}/{_move.Key} {seconds:F0}s | shots {_shots} | hits {_hitShots} ({accuracy:F0}%) | headshots {_headshots} ({headRate:F0}%) | in zone {zonePercent:F0}%");
+                Chat.PrintToChat(_player, $"[Trainer] Aim {_location.Key}/{_target.Key}/{_move.Key} {seconds:F0}s | shots {_shots} | hits {_hitShots} ({accuracy:F0}%) | headshots {_headshots} ({headRate:F0}%){(zonePercent < 0f ? "" : $" | in zone {zonePercent:F0}%")}");
         }
 
         if (_botSlot >= 0) Server.Kick(_botSlot);

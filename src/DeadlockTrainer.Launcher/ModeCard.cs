@@ -16,7 +16,7 @@ public sealed class ModeCard : Control
         Mode = mode;
         Height = Theme.S(78);
         DoubleBuffered = true;
-        Cursor = mode.Available ? Cursors.Hand : Cursors.Default;
+        Cursor = mode.Available || mode.Link != null ? Cursors.Hand : Cursors.Default;
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.StandardDoubleClick, true);
     }
 
@@ -55,7 +55,8 @@ public sealed class ModeCard : Control
         g.Clear(Theme.Back);
 
         var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
-        var fill = !Mode.Available ? Theme.CardDisabled : _selected ? Theme.CardSelected : _hover ? Theme.CardHover : Theme.Card;
+        var active = Mode.Available || Mode.Link != null;
+        var fill = !active ? Theme.CardDisabled : _selected ? Theme.CardSelected : _hover ? Theme.CardHover : Theme.Card;
         using (var path = Rounded(bounds, Theme.S(8)))
         using (var brush = new SolidBrush(fill))
         using (var pen = new Pen(_selected ? Theme.Accent : Theme.Border, _selected ? 2f : 1f))
@@ -64,18 +65,18 @@ public sealed class ModeCard : Control
             g.DrawPath(pen, path);
         }
 
-        var titleColor = Mode.Available ? Theme.Text : Theme.Muted;
+        var titleColor = active ? Theme.Text : Theme.Muted;
         TextRenderer.DrawText(g, Mode.Title, TitleFont, new Point(Theme.S(16), Theme.S(9)), titleColor, TextFormatFlags.NoPadding);
         TextRenderer.DrawText(g, Mode.Description, TextFont, new Rectangle(Theme.S(17), Theme.S(44), Width - Theme.S(190), Theme.S(26)), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
-        var badge = Mode.Available ? "Доступно" : "В разработке";
-        var badgeColor = Mode.Available ? Theme.Accent : Theme.Border;
+        var badge = Mode.Badge ?? (Mode.Available ? "Доступно" : "В разработке");
+        var badgeColor = Mode.Available ? Theme.Accent : Mode.Link != null ? Theme.Link : Theme.Border;
         var size = TextRenderer.MeasureText(g, badge, BadgeFont, Size.Empty, TextFormatFlags.NoPadding);
         var badgeBounds = new Rectangle(Width - size.Width - Theme.S(38), (Height - size.Height - Theme.S(10)) / 2, size.Width + Theme.S(20), size.Height + Theme.S(10));
         using (var path = Rounded(badgeBounds, badgeBounds.Height / 2))
         using (var brush = new SolidBrush(badgeColor))
             g.FillPath(brush, path);
-        TextRenderer.DrawText(g, badge, BadgeFont, new Point(badgeBounds.X + Theme.S(10), badgeBounds.Y + Theme.S(5)), Mode.Available ? Theme.Text : Theme.Muted, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, badge, BadgeFont, new Point(badgeBounds.X + Theme.S(10), badgeBounds.Y + Theme.S(5)), active ? Theme.Text : Theme.Muted, TextFormatFlags.NoPadding);
     }
 
     static GraphicsPath Rounded(Rectangle bounds, int radius)
@@ -113,6 +114,7 @@ public static class Theme
     public static readonly Color CardDisabled = Color.FromArgb(22, 27, 32);
     public static readonly Color Border = Color.FromArgb(58, 70, 82);
     public static readonly Color Accent = Color.FromArgb(47, 125, 79);
+    public static readonly Color Link = Color.FromArgb(52, 98, 140);
     public static readonly Color AccentHover = Color.FromArgb(60, 156, 100);
     public static readonly Color Gold = Color.FromArgb(242, 213, 138);
     public static readonly Color Text = Color.White;

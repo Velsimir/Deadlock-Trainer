@@ -38,6 +38,50 @@ public static class GameInfoPatcher
         return true;
     }
 
+    public static bool RemoveBlock(string deadlockDir)
+    {
+        var path = FilePath(deadlockDir);
+        if (!File.Exists(path)) return false;
+
+        var content = File.ReadAllText(path);
+        var cleaned = RenderWithoutBlock(content);
+        if (cleaned == content) return false;
+
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, TempName);
+        File.WriteAllText(temp, cleaned);
+        File.Move(temp, path, overwrite: true);
+        return true;
+    }
+
+    public static string RenderWithoutBlock(string content)
+    {
+        var lines = SplitLines(content);
+        var (open, close) = LocateSearchPaths(lines);
+
+        var kept = new List<string>();
+        var inBlock = false;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var inside = i > open && i < close;
+            var trimmed = lines[i].Trim();
+            if (inside && trimmed.StartsWith(BlockStart, StringComparison.Ordinal))
+            {
+                inBlock = true;
+                continue;
+            }
+
+            if (inside && inBlock)
+            {
+                if (trimmed.StartsWith(BlockEnd, StringComparison.Ordinal)) inBlock = false;
+                continue;
+            }
+
+            kept.Add(lines[i]);
+        }
+
+        return inBlock ? content : string.Concat(kept);
+    }
+
     public static string Render(string content)
     {
         var lines = SplitLines(content);

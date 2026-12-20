@@ -2,8 +2,8 @@ namespace DeadlockTrainer;
 
 public sealed class TrainerConfig
 {
-    public string DataDir { get; set; } = @"C:\Projects\DeadlockTrainer\data";
-    public string LogDir { get; set; } = @"C:\Projects\DeadlockTrainer\logs";
+    public string DataDir { get; set; } = "";
+    public string LogDir { get; set; } = "";
     public bool CleanMapOnDrill { get; set; } = true;
     public SavedSpot MidSpot { get; set; } = new() { X = 95.7f, Y = -9.1f, Z = -831.9f, Yaw = -177.7f };
     public AimDrillConfig Aim { get; set; } = new();
@@ -36,6 +36,7 @@ public sealed class AimDrillConfig
     public float HighLevelChance { get; set; } = 0.35f;
     public bool BorderEnabled { get; set; } = true;
     public bool ZoneEnabled { get; set; } = true;
+    public bool ZoneOnLanes { get; set; } = false;
     public float ZoneRadius { get; set; } = 150f;
     public float ZoneSpeed { get; set; } = 0f;
     public float ZoneSpeedFactor { get; set; } = 0.667f;
@@ -44,8 +45,8 @@ public sealed class AimDrillConfig
     public int ReturnSeconds { get; set; } = 5;
     public float ReturnMargin { get; set; } = 20f;
     public float FadeSeconds { get; set; } = 0.25f;
-    public float OverviewDistanceFactor { get; set; } = 1.7f;
-    public float OverviewPitch { get; set; } = 55f;
+    public float OverviewDistanceFactor { get; set; } = 2f;
+    public float OverviewPitch { get; set; } = 70f;
 
     public float StaminaRefill { get; set; } = 3f;
     public bool InfiniteAmmo { get; set; } = true;
