@@ -7,3 +7,5 @@ data/
 launcher/
 target/
 dist/
+app/
+CLAUDE.local.md
