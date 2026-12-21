@@ -30,6 +30,18 @@ public abstract class DrillBase
     {
     }
 
+    public virtual void OnModifyCurrency(ModifyCurrencyEvent args)
+    {
+    }
+
+    public virtual void OnCheckTransmit(CheckTransmitEvent args)
+    {
+    }
+
+    public virtual void OnAbilityUsed(string ability, string annotation, int playerIndex)
+    {
+    }
+
     public virtual void OnEntitySpawned(CBaseEntity entity)
     {
     }

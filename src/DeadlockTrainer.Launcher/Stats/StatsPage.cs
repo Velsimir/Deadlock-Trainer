@@ -259,7 +259,8 @@ public sealed class StatsPage : Control
                 ShowSurvival(advice);
                 break;
             case AdviceKind.Aim:
-                if (TrainingMode.Find(advice.Mode) is { Available: true } mode) LaunchRequested?.Invoke(mode, advice.Location);
+            case AdviceKind.Farm:
+                if (TrainingMode.Find(advice.Mode.Length > 0 ? advice.Mode : advice.Kind == AdviceKind.Farm ? "lane" : "aim") is { Available: true } mode) LaunchRequested?.Invoke(mode, advice.Location);
                 break;
         }
     }
@@ -360,16 +361,14 @@ sealed class LaneCard : Control
             var item = advice[i];
             var button = item.Kind switch
             {
-                AdviceKind.Aim => Ui.Flat("Запустить", Theme.Accent, Theme.AccentHover, Theme.Text, Ui.Strong),
+                AdviceKind.Aim or AdviceKind.Farm => Ui.Flat("Запустить", Theme.Accent, Theme.AccentHover, Theme.Text, Ui.Strong),
                 AdviceKind.Movement => Ui.Flat("Hyperline", Theme.Link, Theme.Border, Theme.Text, Ui.Strong),
-                AdviceKind.Survival => Ui.Flat("Что купить", Theme.CardHover, Theme.Border, Theme.Text, Ui.Small),
-                _ => Ui.Flat("скоро", Theme.CardDisabled, Theme.CardDisabled, Theme.Muted, Ui.Small),
+                _ => Ui.Flat("Что купить", Theme.CardHover, Theme.Border, Theme.Text, Ui.Small),
             };
             button.Size = new Size(Theme.S(96), Theme.S(23));
             button.Tag = i;
-            if (item.Kind == AdviceKind.Farm) button.Cursor = Cursors.Default;
-            else button.Click += (_, _) => act(item);
-            tips.SetToolTip(button, string.Join("\n", item.Reasons.Concat(item.Kind == AdviceKind.Farm ? item.Details : [])));
+            button.Click += (_, _) => act(item);
+            tips.SetToolTip(button, string.Join("\n", item.Reasons));
             Controls.Add(button);
         }
     }

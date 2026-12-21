@@ -41,9 +41,24 @@ public sealed class DeadlockApi
         return GetAsync("/v1/assets/items?language=" + Uri.EscapeDataString(language), cancel);
     }
 
-    public Task<JsonDocument?> ItemStatsAsync(int enemyHeroId, CancellationToken cancel)
+    public Task<JsonDocument?> ItemStatsAsync(int heroId, int enemyHeroId, int minBadge, CancellationToken cancel)
     {
-        return GetAsync("/v1/analytics/item-stats" + (enemyHeroId > 0 ? "?enemy_hero_ids=" + enemyHeroId : ""), cancel);
+        return GetAsync($"/v1/analytics/item-stats?hero_id={heroId}" + (enemyHeroId > 0 ? "&enemy_hero_ids=" + enemyHeroId : "") + Badge(minBadge), cancel);
+    }
+
+    public Task<JsonDocument?> HeroStatsAsync(int minBadge, CancellationToken cancel)
+    {
+        return GetAsync("/v1/analytics/hero-stats?bucket=no_bucket" + Badge(minBadge), cancel);
+    }
+
+    public Task<JsonDocument?> HeroCounterStatsAsync(int minBadge, CancellationToken cancel)
+    {
+        return GetAsync("/v1/analytics/hero-counter-stats?same_lane_filter=false" + Badge(minBadge), cancel);
+    }
+
+    static string Badge(int minBadge)
+    {
+        return minBadge > 0 ? "&min_average_badge=" + minBadge : "";
     }
 
     public Task<byte[]> BytesAsync(string url, CancellationToken cancel)

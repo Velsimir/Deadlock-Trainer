@@ -25,7 +25,21 @@
   на месте, AI включается `Bots.SetAiEnabled(true)`.
 - Движение бота: `bot.BotBrain?.MoveTo(goal)` либо ручной ввод `Bots.SetMoveInput(cmd, pawn, next, jump:)`
   в `OnProcessUsercmds`.
-- Крип: `CNPC_Trooper.Create(position, team: 3, TrooperType.Melee)` — уходит на ближайшую линию.
+- Крип: `CNPC_Trooper.Create(position, team, TrooperType.Normal)` — 300 хп, сам бежит по линии к чужому
+  стражу (`SCHED_TROOPER_RUN_DOWN_LANE`, ~300 ед/с). `MoveTo(goal)` сводит обе стороны в точке; `Lane`
+  только читается. Мёртвый крип остаётся сущностью с 0 хп (`IsAlive` = false). `MapCleaner` в активном
+  режиме удаляет крипов — свои отмечать `MapCleaner.Keep`.
+- `Remove()` крипа и следом `CNPC_Trooper.Create` — новые крипы исчезают по числу удалённых; между ними
+  нужна пауза (секунды хватает).
+- Стражи линий — `npc_trooper_boss`: жёлтая (-8192,-1856) / (-7040,1984), зелёная (7040,-1984) /
+  (8128,1856), синяя (0,-1792) / (0,1792); первая точка — команда 2 (её база на отрицательном Y).
+- Кнопки бота — через usercmd в `OnProcessUsercmds`: `usercmd.Base.ButtonsPb.Buttonstate1 |= (ulong)InputButton.X`.
+  `Weapon1` коротко (150 мс) — лёгкий удар, `Weapon1` от 500 мс — сильный (урон через ~620 мс после
+  нажатия), `AbilityHeld` — парирование, `Ability1–4` — способности. `ExecuteAbilityBySlot` возвращает 0
+  и ничего не делает.
+- Способности свежего бота закрыты: `ability.UpgradeBits = 1` на записях `pawn.AbilityComponent.Abilities`
+  открывает, после этого кнопка `AbilityN` со взглядом на цель применяет. `GetAbilityBySlot(...)` для
+  перечисления не годится.
 - NPC: `MoveTo`, `Stop`, `SetEnemy`, `SetSchedule`; приказы длиннее ~3000 единиц пути проваливаются.
 - Конвары игры: `citadel_bot_parry`, `citadel_bot_drill_parry_charge_percent` (не проверено).
 
@@ -44,16 +58,28 @@
   Не проверено: приходит ли `BulletHit` при выстреле в небо.
 - Ближний бой: события модификатора `MeleeAttackStarted`, `MeleeAttack`; `player_used_ability` с
   `Annotation = heavy_melee`.
-- Сфера душ крипа — сущность `item_xp`. Выстрел по ней виден в `OnTakeDamage` (victim = `item_xp`).
-  Души: `OnModifyCurrency` с `Source = ELaneTrooperKill` (убийство) и `EOrbLaneTrooper` (сфера взята);
-  есть событие модификатора `OrbClaimed`. `OnEntitySpawned` для `item_xp` не приходил.
+- Сфера душ крипа — сущность `item_xp`: одна и та же сущность прыгает к мёртвому крипу (+90 по Z) и
+  поднимается ~65 ед/с; `OnEntitySpawned` и удаление для неё не приходят, `TeamNum` = команда крипа.
+  Выстрел по ней виден в `OnTakeDamage` (victim = `item_xp`).
+- Души (замер 21.12.2026 на ботах): смерть крипа → `ELaneTrooperKill` ближнему вражескому герою через
+  ~1,1 с (даётся за близость, без добивания тоже). Сферу никто не тронул → `EOrbLaneTrooper` тому же
+  герою через ~1,57 с после смерти. Сферу сбил он сам → `EOrbLaneTrooper` раньше (~0,9 с). Сбил враг →
+  `EOrbDeny` врагу. Получает ли человек сферу «сам собой», не проверено.
 - `OnModifyCurrency` шумит: `ETeamBonus`, `EDeathPenaltyGold`, `EOrbSpawner` — отфильтровывать.
 
-## Парри — не проверено
+## Парри — проверено замером на ботах 21.12.2026 (сборка 6909)
 
-- В лог парри не попало. Кандидаты: событие модификатора `CheckForParry` (идёт постоянно, в том числе
-  от крипов), `Stunned`, модификаторы `citadel_ability_melee_parry__modifier_citadel_parry` и
-  `..._parried_stun` в `OnAddModifier`.
+- Парирование — способность `citadel_ability_melee_parry` в слоте `Innate3`, модификатор
+  `modifier_citadel_parry` (~0,75 с), состояние `EModifierState.ParryActive`; промах — перезарядка ~5 с
+  (`pawn.ResetAbilityCooldown(EAbilitySlot.Innate3)` снимает).
+- Удачное парирование: событие модификатора `ParrySuccess` (caster = парировавший, target = атакующий),
+  на атакующем `modifier_citadel_parried_stun` и `Stunned`, урона нет. Опоздал — приходит `TAKEDMG`.
+- Удар: `MeleeAttackStarted` один раз у лёгкого, дважды у сильного (нажатие и ~+215 мс), потом
+  `MeleeAttack`. Событие `CheckForParry` идёт постоянно — не признак.
+- «Контрчары»: `pawn.AddItem("upgrade_counterspell")`; парирование, активное до прилёта способности,
+  даёт тот же `ParrySuccess` (target = кастер) и снимает урон. Парирование после захвата (крюк Бибопа
+  долетает за ~0,19 с) уже не помогает.
+- Скрыть сущность от игрока: `OnCheckTransmit` → `args.Hide(entity)` для его `PlayerSlot`.
 
 ## Боты и трассировка — проверено
 

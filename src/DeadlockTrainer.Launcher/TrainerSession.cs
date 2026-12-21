@@ -45,6 +45,8 @@ public sealed class TrainerSession
 
     public string Move { get; set; } = "";
 
+    public string[] Options { get; set; } = Array.Empty<string>();
+
     public bool ServerRunning => OurServers().Count > 0;
 
     public bool GameRunning => Process.GetProcessesByName(GameProcessName).Length > 0;
@@ -300,7 +302,7 @@ public sealed class TrainerSession
     void WriteRequest(TrainingMode mode)
     {
         Directory.CreateDirectory(_settings.DataDir);
-        var json = JsonSerializer.Serialize(new { mode = mode.Key, location = Location, target = Target, move = Move, time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") });
+        var json = JsonSerializer.Serialize(new { mode = mode.Key, location = Location, target = Target, move = Move, options = Options, time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") });
         File.WriteAllText(Path.Combine(_settings.DataDir, "launch.json"), json);
     }
 }

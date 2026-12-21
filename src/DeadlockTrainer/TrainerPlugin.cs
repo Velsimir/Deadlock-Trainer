@@ -36,6 +36,8 @@ public class TrainerPlugin : DeadworksPluginBase
     AimTarget _lastTarget = AimCatalog.Targets[^1];
     AimMove _lastMove = AimCatalog.Moves[1];
     AimLocation? _lastLocation;
+    string _lastKind = "aim";
+    readonly Dictionary<string, DrillSetup> _setups = new();
 
     [PluginConfig]
     public TrainerConfig Config { get; set; } = new();
@@ -97,7 +99,7 @@ public class TrainerPlugin : DeadworksPluginBase
     }
 
     [Command("drill", Description = "Start or stop a drill: /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue], /drill stop")]
-    public void Drill(Caller caller, string action = "", string hero = "", string level = "", string location = "")
+    public void Drill(Caller caller, string action = "", string hero = "", string level = "", string location = "", string extra = "")
     {
         var player = RequirePlayer(caller);
         switch (action.ToLowerInvariant())
@@ -108,9 +110,16 @@ public class TrainerPlugin : DeadworksPluginBase
             case "stop":
                 caller.Reply(Run("drill stop", StopDrill));
                 break;
+            case "lane":
+            case "parry":
+            case "combo":
+                var kind = action.ToLowerInvariant();
+                var keys = new[] { hero, level, location, extra };
+                caller.Reply(Run($"drill {kind} {string.Join(' ', keys)}".TrimEnd(), () => StartDrill(player, kind, keys)));
+                break;
             default:
                 _drillLog.Line($"cmd: drill [{action}] -> help");
-                caller.Reply("Упражнения: /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue] | /drill stop | меню: /menu");
+                caller.Reply("Упражнения: /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue] | /drill lane [yellow|blue|green] [easy|medium|hard] [off|on] | /drill parry [heavy|sound|feint|spell] [easy|medium|hard] | /drill combo [abrams|venator|haze] [stand|walk] [base|max] | /drill stop | меню: /menu");
                 break;
         }
     }
@@ -221,6 +230,11 @@ public class TrainerPlugin : DeadworksPluginBase
         return HookResult.Continue;
     }
 
+    public override void OnCheckTransmit(CheckTransmitEvent args)
+    {
+        if (_drill is { IsRunning: true }) _drill.OnCheckTransmit(args);
+    }
+
     public override void OnModifierEvent(ModifierEvent args)
     {
         if (_drill is { IsRunning: true }) Guard("modifierevent", () => _drill.OnModifierEvent(args));
@@ -234,6 +248,7 @@ public class TrainerPlugin : DeadworksPluginBase
 
     public override HookResult OnModifyCurrency(ModifyCurrencyEvent args)
     {
+        if (_drill is { IsRunning: true }) Guard("currency", () => _drill.OnModifyCurrency(args));
         if (_probe.Enabled)
             _probe.Line("CURRENCY", $"pawn={EntityText.Describe(args.Pawn)} type={args.CurrencyType} amount={args.Amount} source={args.Source}");
         return HookResult.Continue;
@@ -253,6 +268,8 @@ public class TrainerPlugin : DeadworksPluginBase
     [GameEventHandler("player_used_ability")]
     public HookResult OnUsedAbility(PlayerUsedAbilityEvent args)
     {
+        if (_drill is { IsRunning: true })
+            Guard("ability", () => _drill.OnAbilityUsed(args.Abilityname ?? "", args.Annotation ?? "", EntityText.IndexOf(args.Player)));
         if (_probe.Enabled)
             _probe.Line("ABILITY", $"{args.Abilityname} annotation={args.Annotation} player={EntityText.Describe(args.Player)}");
         return HookResult.Continue;
@@ -290,21 +307,31 @@ public class TrainerPlugin : DeadworksPluginBase
         switch (parts[0])
         {
             case "pick":
-            case "new":
                 return OpenSetup(player);
+            case "new":
+                return _lastKind == "aim" ? OpenSetup(player) : OpenOptions(player, _lastKind);
             case "set":
                 return ChangeChoice(player, Part(parts, 1), Part(parts, 2));
             case "start":
                 var chosen = CurrentChoice();
                 return StartAim(player, chosen.Hero, chosen.Move, chosen.Location);
+            case "kind":
+                return OpenOptions(player, Part(parts, 1));
+            case "opt":
+                if (!SetupFor(_lastKind).Set(Part(parts, 1), Part(parts, 2))) throw new CommandException("Неизвестный выбор: " + command);
+                _ui.ShowOptions(slot, SetupFor(_lastKind));
+                return "";
+            case "go":
+                return StartDrill(player, _lastKind, Array.Empty<string>());
             case "back":
                 LeaveSetup(slot);
                 _ui.ShowMenuPage(slot, TrainerUi.MainPage);
                 return "";
             case "aim":
+                return StartAim(player, "", "", "");
             case "again":
             case "repeat":
-                return StartAim(player, "", "", "");
+                return _lastKind == "aim" ? StartAim(player, "", "", "") : StartDrill(player, _lastKind, Array.Empty<string>());
             case "exit":
                 return ExitTraining(slot);
             case "stop":
@@ -383,6 +410,7 @@ public class TrainerPlugin : DeadworksPluginBase
         _lastTarget = target;
         _lastMove = move;
         _lastLocation = location;
+        _lastKind = "aim";
         return $"Aim: {location.Name}, {target.Name}, {move.Name}. Отсчёт {Config.Aim.CountdownSeconds}, затем {Config.Aim.DurationSeconds} с";
     }
 
@@ -394,10 +422,90 @@ public class TrainerPlugin : DeadworksPluginBase
         return "Тренировка остановлена";
     }
 
+    DrillSetup SetupFor(string kindKey)
+    {
+        var kind = DrillCatalog.Find(kindKey) ?? throw new CommandException("Тренировки: aim, " + string.Join(", ", DrillCatalog.Kinds.Select(k => k.Key)));
+        if (!_setups.TryGetValue(kind.Key, out var setup))
+        {
+            setup = new DrillSetup(kind);
+            _setups[kind.Key] = setup;
+        }
+        return setup;
+    }
+
+    string OpenOptions(CCitadelPlayerController player, string kindKey)
+    {
+        var setup = SetupFor(kindKey);
+        if (_drill is { IsRunning: true })
+        {
+            _drill.Stop("restart");
+            _drill = null;
+        }
+
+        LeaveSetup(player.Slot);
+        _session.End("drill");
+        _lastKind = setup.Kind.Key;
+        _ui.ShowOptions(player.Slot, setup);
+        return "";
+    }
+
+    string StartDrill(CCitadelPlayerController player, string kindKey, IReadOnlyList<string> keys)
+    {
+        var setup = SetupFor(kindKey);
+        setup.SetInOrder(keys);
+
+        if (_drill is { IsRunning: true }) _drill.Stop("restart");
+        _drill = null;
+        _ui.CloseMenu(player.Slot);
+        _session.End("drill");
+        if (!_cleaner.Active) _cleaner.Apply();
+
+        var chosen = setup.Copy();
+        TimedDrill drill = setup.Kind.Key switch
+        {
+            "lane" => new LaneDrill(Config, player, _drillLog, _ui, chosen, _cleaner),
+            "parry" => new ParryDrill(Config, player, _drillLog, _ui, chosen),
+            _ => new ComboDrill(Config, player, _drillLog, _ui, chosen),
+        };
+        _lastKind = setup.Kind.Key;
+        try
+        {
+            drill.Start();
+        }
+        catch
+        {
+            Guard("start-cleanup", () => drill.Abort());
+            throw;
+        }
+        _drill = drill;
+        return $"{setup.Kind.Title}: {chosen.Text}";
+    }
+
+    void FinishTimed(TimedDrill drill)
+    {
+        if (drill.Record == null || drill.StopReason is "restart" or "exit" or "error" or "unload") return;
+        var slot = drill.Controller.Slot;
+        if (!drill.IsStandIn && EntityText.Safe(() => drill.Controller.GetHeroPawn()) is { } pawn)
+            pawn.TeleportWithView(Config.MidSpot.Position, new Vector3(0f, Config.MidSpot.Yaw, 0f));
+        if (!_ui.HasPanels(slot) && !drill.IsStandIn) return;
+        _ui.ShowResults(slot, ResultsView.From(drill.Setup, drill.Record, drill.Best));
+        _drillLog.Line($"results: window slot={slot} drill={drill.Name} reason={drill.StopReason} score={drill.Record.Score:F1} best={(drill.Best == null ? "none" : drill.Best.Score.ToString("F1"))}");
+    }
+
     void FinishDrill()
     {
         var drill = _drill;
         _drill = null;
+        if (drill is TimedDrill timed)
+        {
+            FinishTimed(timed);
+            if (timed.IsStandIn)
+            {
+                _ui.CloseMenu(timed.Controller.Slot);
+                Server.Kick(timed.Controller.Slot);
+            }
+            return;
+        }
         if (drill is not AimDrill aim || aim.Result == null || aim.StopReason is "restart" or "exit" or "error") return;
 
         _session.TeleportToStart();
@@ -641,6 +749,7 @@ public class TrainerPlugin : DeadworksPluginBase
         string place;
         string target;
         string move;
+        string[] options;
         try
         {
             var stale = DateTime.Now - File.GetLastWriteTime(path) > TimeSpan.FromMinutes(LaunchStaleMinutes);
@@ -650,6 +759,9 @@ public class TrainerPlugin : DeadworksPluginBase
             place = Text("location");
             target = Text("target");
             move = Text("move");
+            options = document.RootElement.TryGetProperty("options", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Select(o => o.ValueKind == JsonValueKind.String ? o.GetString() ?? "" : "").ToArray()
+                : Array.Empty<string>();
             File.Delete(path);
             if (stale)
             {
@@ -667,12 +779,25 @@ public class TrainerPlugin : DeadworksPluginBase
             return;
         }
 
-        Run($"launch {mode} {place} {target} {move}".TrimEnd(), () => ApplyLaunch(human, mode, place, panels, target, move));
+        Run($"launch {mode} {place} {target} {move} {string.Join(' ', options)}".TrimEnd(), () => ApplyLaunch(human, mode, place, panels, target, move, options));
     }
 
-    string ApplyLaunch(CCitadelPlayerController player, string mode, string place, bool panels, string targetKey = "", string moveKey = "")
+    string ApplyLaunch(CCitadelPlayerController player, string mode, string place, bool panels, string targetKey = "", string moveKey = "", IReadOnlyList<string>? options = null)
     {
         var slot = player.Slot;
+        if (DrillCatalog.Find(mode) is { } kind)
+        {
+            var setup = SetupFor(kind.Key);
+            setup.SetInOrder(options ?? Array.Empty<string>());
+            if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
+            TeleportToMid(player);
+            if (panels) return OpenOptions(player, kind.Key) + $"меню настройки открыто: {kind.Key} {setup.Keys}";
+            _lastKind = kind.Key;
+            Chat.PrintToChat(player, "Trainer: меню недоступно — игра запущена без панелей Deadworks.");
+            Chat.PrintToChat(player, $"Старт из чата: /drill {kind.Key} {setup.Keys}");
+            return $"без панелей: перенос в мид, подсказка в чат ({kind.Key} {setup.Keys})";
+        }
+
         var location = place.Length == 0 ? null : AimCatalog.FindLocation(place);
         if (AimCatalog.FindTarget(targetKey) is { } target) _lastTarget = target;
         if (AimCatalog.FindMove(moveKey) is { } move) _lastMove = move;
@@ -790,7 +915,39 @@ public class TrainerPlugin : DeadworksPluginBase
         {
             var stand = Bots.Add(Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
             var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
+            if (DrillCatalog.Find(arg) != null)
+                return ApplyLaunch(controller, arg, "", words.Length <= 2 || words[2] != "nopanels", "", "", words.Skip(3).ToArray());
             return ApplyLaunch(controller, arg, words.Length > 2 ? words[2] : "", words.Length <= 3 || words[3] != "nopanels", words.Length > 4 ? words[4] : "", words.Length > 5 ? words[5] : "");
+        }
+
+        if (words[0] == "drillstop") return StopDrill();
+
+        if (words[0] == "menutest")
+        {
+            var stand = Bots.Add(Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
+            var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
+            return string.Join(" | ", words.Skip(1).Select(command => command + " -> " + RunMenuCommand(controller, command)));
+        }
+
+        if (words[0] == "drilltest")
+        {
+            var stand = Bots.Add(Enum.TryParse<Heroes>(Config.StandInHero, true, out var standHero) ? standHero : Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
+            var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
+            return StartDrill(controller, arg, words.Skip(2).ToArray());
+        }
+
+        if (words[0] == "lab")
+        {
+            if (arg == "stop") return StopDrill();
+            if (_drill is not LabDrill lab)
+            {
+                if (_drill is { IsRunning: true }) _drill.Stop("restart");
+                if (!_cleaner.Active) _cleaner.Apply();
+                lab = new LabDrill(_drillLog, _probe, _cleaner, Config.MidSpot.Position, Config.MidSpot.Yaw);
+                lab.Start();
+                _drill = lab;
+            }
+            return lab.Command(words[1..]);
         }
 
         if (words[0] == "stopdrill") return StopDrill();

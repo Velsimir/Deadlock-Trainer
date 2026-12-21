@@ -70,7 +70,7 @@ static class Program
         if (resultsShot != null)
         {
             form.Offline = true;
-            return Capture(form, resultsShot, form.ShowResults);
+            return Capture(form, resultsShot, () => form.ShowResults(ArgumentAfter(args, "--drill") ?? ""));
         }
 
         var settingsShot = ArgumentAfter(args, "--screenshot-settings");

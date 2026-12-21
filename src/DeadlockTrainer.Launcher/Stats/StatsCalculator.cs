@@ -9,11 +9,24 @@ public static class StatsCalculator
     const int MatchKillersShown = 5;
     const int KillerCausesShown = 3;
 
-    public static List<int> KillerIds(List<MatchRecord> matches, StatsRules rules)
+    public static List<(int Me, int Enemy)> KillerPairs(List<MatchRecord> matches, StatsRules rules)
     {
-        var ids = TopKillers(matches.SelectMany(m => m.Lethal), rules.KillersShown).Select(k => k.HeroId).ToList();
-        foreach (var match in matches) ids.AddRange(TopKillers(match.Lethal, MatchKillersShown).Select(k => k.HeroId));
-        return ids.Distinct().ToList();
+        var pairs = TopKillers(matches.SelectMany(m => m.Lethal), rules.KillersShown).Select(k => (OwnHero(matches, k.HeroId), k.HeroId)).ToList();
+        var perMatch = matches.Select(m => (m.HeroId, Killers: TopKillers(m.Lethal, MatchKillersShown))).ToList();
+        pairs.AddRange(perMatch.Where(m => m.Killers.Count > 0).Select(m => (m.HeroId, m.Killers[0].HeroId)));
+        pairs.AddRange(perMatch.SelectMany(m => m.Killers.Skip(1).Select(k => (m.HeroId, k.HeroId))));
+        return pairs.Where(p => p.Item1 != 0 && p.Item2 != 0).Distinct().ToList();
+    }
+
+    static int OwnHero(IEnumerable<MatchRecord> matches, int killerId)
+    {
+        return matches.Where(m => m.HeroId != 0)
+            .GroupBy(m => m.HeroId)
+            .Select(g => (HeroId: g.Key, Damage: g.Sum(m => m.Lethal.Where(s => s.HeroId == killerId).Sum(s => (long)s.Total))))
+            .Where(g => g.Damage > 0)
+            .OrderByDescending(g => g.Damage).ThenBy(g => g.HeroId)
+            .Select(g => g.HeroId)
+            .FirstOrDefault();
     }
 
     public static StatsReport Build(List<MatchRecord> matches, long accountId, StatsRules rules, Catalog catalog, Counters counters)
@@ -51,15 +64,19 @@ public static class StatsCalculator
             var own = lethal.Where(s => s.HeroId == killer.HeroId).ToList();
             var name = catalog.Hero(killer.HeroId);
             var against = matches.Where(m => m.Lethal.Any(s => s.HeroId == killer.HeroId && s.Total > 0)).ToList();
+            var kinds = Kinds(own, s => s.Total, catalog);
+            var mine = OwnHero(against, killer.HeroId);
+            var advice = counters.For(mine, killer.HeroId, catalog.Hero(mine), name, catalog, rules);
+            if (advice.Count == 0) advice = Items(kinds.Take(1).ToList(), rules, catalog);
             report.Killers.Add(new KillerReport
             {
                 HeroId = killer.HeroId,
                 Hero = name,
                 Percent = killer.Percent,
                 Matches = against.Count,
-                Kinds = Kinds(own, s => s.Total, catalog),
+                Kinds = kinds,
                 Causes = Causes(own, s => s.Total, catalog, KillerCausesShown),
-                Items = Usage(counters.For(killer.HeroId, name, catalog, rules), against, catalog, ", где он тебя убивал"),
+                Items = Usage(advice, against, catalog, ", где он тебя убивал"),
             });
         }
 
@@ -68,7 +85,7 @@ public static class StatsCalculator
             var kinds = Kinds(match.Lethal, s => s.Total, catalog);
             var killers = TopKillers(match.Lethal, MatchKillersShown);
             foreach (var killer in killers) killer.Hero = catalog.Hero(killer.HeroId);
-            var items = killers.Count > 0 ? counters.For(killers[0].HeroId, killers[0].Hero, catalog, rules) : [];
+            var items = killers.Count > 0 ? counters.For(match.HeroId, killers[0].HeroId, catalog.Hero(match.HeroId), killers[0].Hero, catalog, rules) : [];
             items.AddRange(Items(kinds.Take(1).ToList(), rules, catalog));
             var purchases = Purchases(match, catalog);
             foreach (var item in items)
@@ -154,11 +171,11 @@ public static class StatsCalculator
         aim.Details.Add(aim.Location.Length > 0 ? "Кнопка запустит «Аим» сразу на этой линии." : "Запусти «Аим» и выбери локацию на этой линии.");
         if (aim.Reasons.Count > 0) report.Advice.Add(aim);
 
-        var farm = new Advice { Lane = lane.Lane, LaneName = lane.Name, Kind = AdviceKind.Farm, Title = $"Денаи и добивание: {title} линия" };
+        var farm = new Advice { Lane = lane.Lane, LaneName = lane.Name, Kind = AdviceKind.Farm, Title = $"Денаи и добивание: {title} линия", Mode = "lane", Location = rules.LaneAimLocation(lane.Lane) };
         if (souls) farm.Reasons.Add($"К {time} позади по душам {Count(lane.SoulsAhead)}.");
         if (creeps) farm.Reasons.Add($"Меньше добитых крипов {Count(lane.CreepsAhead)}.");
         if (denies) farm.Reasons.Add($"Меньше денаев {Count(lane.DeniesAhead)}.");
-        farm.Details.Add("Упражнение на денаи и добивание в тренажёре ещё в разработке.");
+        farm.Details.Add(farm.Location.Length > 0 ? "Кнопка запустит «Денаи и добивание» сразу на этой линии." : "Запусти «Денаи и добивание» и выбери линию.");
         if (farm.Reasons.Count > 0) report.Advice.Add(farm);
 
         var movement = new Advice { Lane = lane.Lane, LaneName = lane.Name, Kind = AdviceKind.Movement, Title = $"Мувмент: {title} линия", Link = rules.LaneMovementLink(lane.Lane) };

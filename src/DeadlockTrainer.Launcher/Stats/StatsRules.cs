@@ -29,9 +29,11 @@ public sealed class StatsRules
     public int DefenseItems { get; set; } = 3;
     public int KillersShown { get; set; } = 5;
     public int CounterItems { get; set; } = 3;
-    public int CounterMaxCost { get; set; } = 3200;
-    public long CounterMinMatches { get; set; } = 5000;
-    public double CounterMinLift { get; set; } = 0.5;
+    public long CounterMinMatches { get; set; } = 300;
+    public double CounterMinShare { get; set; } = 1.0;
+    public double CounterMinGrowth { get; set; } = 1.0;
+    public double CounterMinRatio { get; set; } = 1.1;
+    public int CounterMinBadge { get; set; }
     public double AutoRefreshHours { get; set; } = 3;
     public string MovementLink { get; set; } = "https://hyperline.gg/movement";
 

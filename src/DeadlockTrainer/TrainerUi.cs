@@ -27,6 +27,25 @@ public sealed record ResultsView(string Setup, string Status, bool Complete, boo
         return new ResultsView($"{drill.Location.Name}  ·  {drill.Target.Name}  ·  {drill.Move.Name}", status, now.Complete, record, rows);
     }
 
+    public static ResultsView From(DrillSetup setup, DrillRecord now, DrillRecord? best)
+    {
+        var rows = new List<(string, string, string)>();
+        foreach (var (label, value) in now.Rows)
+        {
+            var before = None;
+            if (best != null)
+            {
+                foreach (var (bestLabel, bestValue) in best.Rows)
+                    if (bestLabel == label) before = bestValue;
+            }
+            rows.Add((label, value, before));
+        }
+
+        var record = now.Complete && (best == null || now.Score > best.Score);
+        var status = now.Complete ? "Время вышло" : "Остановлено досрочно — в рекорды не идёт";
+        return new ResultsView($"{setup.Kind.Title}  ·  {setup.Text}", status, now.Complete, record, rows);
+    }
+
     static string Percent(float value)
     {
         return $"{value:F0}%";
@@ -43,6 +62,7 @@ public sealed class TrainerUi
     public const string MainPage = "main";
     public const string SetupPage = "setup";
     public const string ResultsPage = "results";
+    public const string OptionsPage = "options";
 
     const string ClickEvent = "cmd";
     const string CountdownKey = "countdown";
@@ -56,7 +76,10 @@ public sealed class TrainerUi
 
     static readonly (string Command, string Text)[] MainButtons =
     {
-        ("pick", "Выбрать тренировку"),
+        ("pick", "Аим: выбрать тренировку"),
+        ("kind:lane", "Денаи и добивание"),
+        ("kind:parry", "Парри"),
+        ("kind:combo", "Комбо"),
         ("repeat", "Повторить последнюю"),
         ("stop", "Остановить тренировку"),
         ("exit", "Выйти из режима тренировки"),
@@ -87,6 +110,7 @@ public sealed class TrainerUi
     readonly Dictionary<int, string> _notice = new();
     readonly Dictionary<int, AimChoice> _choice = new();
     readonly Dictionary<int, ResultsView> _results = new();
+    readonly Dictionary<int, DrillSetup> _options = new();
     readonly FileLog _log;
     readonly Action<CCitadelPlayerController, string> _onCommand;
     int _nextToken;
@@ -175,6 +199,12 @@ public sealed class TrainerUi
             panel.SetStyle(to, MoveNode(choice.Move), "border", SelectedBorder);
             panel.Set(to, MoveTextKey, AimCatalog.FindMove(choice.Move)?.Description ?? "");
         }
+    }
+
+    public void ShowOptions(int slot, DrillSetup setup)
+    {
+        _options[slot] = setup;
+        ShowMenuPage(slot, OptionsPage);
     }
 
     public void ShowResults(int slot, ResultsView view)
@@ -323,6 +353,7 @@ public sealed class TrainerUi
         var page = MenuPage(slot);
         if (page == SetupPage && _choice.TryGetValue(slot, out var choice)) return SetupLayout(choice);
         if (page == ResultsPage && _results.TryGetValue(slot, out var view)) return ResultsLayout(view);
+        if (page == OptionsPage && _options.TryGetValue(slot, out var setup)) return OptionsLayout(setup);
         return MainLayout();
     }
 
@@ -416,7 +447,7 @@ public sealed class TrainerUi
 
         root.Add(Title("trainer_menu_title", "DEADLOCK TRAINER"));
         foreach (var (command, text) in MainButtons)
-            root.Add(PlainButton("trainer_btn_" + command, text, command, command == "pick"));
+            root.Add(PlainButton("trainer_btn_" + command.Replace(':', '_'), text, command, command == "pick" || command.StartsWith("kind:")).WithStyle("height", "36px"));
         root.Add(StatusLabel());
         return root;
     }
@@ -499,6 +530,38 @@ public sealed class TrainerUi
         root.Add(Hint(MoveTextKey, AimCatalog.FindMove(choice.Move)?.Description ?? "").WithStyle("margin-bottom", "14px"));
 
         root.Add(PlainButton("trainer_btn_start", "Старт", "start", true));
+        root.Add(PlainButton("trainer_btn_back", "Назад", "back:main"));
+        root.Add(StatusLabel());
+        return root;
+    }
+
+    static UINode OptionsLayout(DrillSetup setup)
+    {
+        const int inner = 624;
+        const int gap = 8;
+        var root = Window("trainer_menu_root")
+            .WithStyle("horizontal-align", "left")
+            .WithStyle("vertical-align", "center")
+            .WithStyle("margin-left", "48px")
+            .WithStyle("width", "660px");
+
+        root.Add(Title("trainer_opt_title", setup.Kind.Title.ToUpperInvariant() + ": НАСТРОЙКА"));
+        foreach (var option in setup.Kind.Options)
+        {
+            root.Add(Section("trainer_opt_title_" + option.Key, option.Title));
+            var row = UI.Horizontal("trainer_opt_row_" + option.Key);
+            var count = option.Choices.Length;
+            var width = (inner - gap * (count - 1)) / count;
+            for (var i = 0; i < count; i++)
+            {
+                var choice = option.Choices[i];
+                row.Add(OptionButton($"trainer_opt_{option.Key}_{choice.Key}", choice.Name, "#ffffff", $"opt:{option.Key}:{choice.Key}", choice.Key == setup[option.Key], width + "px", i == count - 1));
+            }
+            root.Add(row);
+            root.Add(Hint("trainer_opt_hint_" + option.Key, setup.Choice(option.Key).Description));
+        }
+
+        root.Add(PlainButton("trainer_btn_go", "Старт", "go", true).WithStyle("margin-top", "14px"));
         root.Add(PlainButton("trainer_btn_back", "Назад", "back:main"));
         root.Add(StatusLabel());
         return root;

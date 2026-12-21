@@ -324,7 +324,7 @@ sealed class MatchDetailView : Control
         var width = Width;
         var y = Theme.S(4);
         y += Blocks.Text(g, "Кто убивает чаще всего", Ui.Heading, Theme.Text, 0, y, width) + Theme.S(4);
-        y += Blocks.Text(g, $"Доля смертельного урона по тебе за {Ui.Matches(report.MatchList.Count)}. Предметы — те, с которыми против этого героя выигрывают чаще обычного: все игроки, последние 30 дней.", Ui.Small, Theme.Muted, 0, y, width);
+        y += Blocks.Text(g, $"Доля смертельного урона по тебе за {Ui.Matches(report.MatchList.Count)}. Предметы — те, что на твоём герое берут против него заметно чаще обычного: все игроки, последние 30 дней.", Ui.Small, Theme.Muted, 0, y, width);
         if (report.Killers.Count == 0) return y + Theme.S(12) + Blocks.Text(g, "Данных о смертях нет.", Ui.Text, Theme.Muted, 0, y + Theme.S(12), width);
 
         foreach (var killer in report.Killers)

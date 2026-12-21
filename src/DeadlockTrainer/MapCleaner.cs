@@ -17,6 +17,7 @@ public sealed class MapCleaner
 
     readonly FileLog _log;
     readonly ITimer _timer;
+    readonly HashSet<int> _kept = new();
 
     public MapCleaner(FileLog log, ITimer timer)
     {
@@ -25,6 +26,21 @@ public sealed class MapCleaner
     }
 
     public bool Active { get; private set; }
+
+    public void Keep(CBaseEntity entity)
+    {
+        _kept.Add(EntityText.IndexOf(entity));
+    }
+
+    public void ForgetIndex(int index)
+    {
+        _kept.Remove(index);
+    }
+
+    public void Forget(CBaseEntity entity)
+    {
+        _kept.Remove(EntityText.IndexOf(entity));
+    }
 
     public int Apply()
     {
@@ -38,7 +54,7 @@ public sealed class MapCleaner
         {
             foreach (var entity in Entities.ByDesignerName(name).ToList())
             {
-                if (!IsUnwanted(entity)) continue;
+                if (!IsUnwanted(entity) || _kept.Contains(EntityText.IndexOf(entity))) continue;
                 entity.Remove();
                 removed++;
             }
@@ -61,7 +77,7 @@ public sealed class MapCleaner
         if (!Active || !IsUnwanted(entity)) return;
         _timer.NextTick(() =>
         {
-            if (!Active || !EntityText.Safe(() => entity.IsValid)) return;
+            if (!Active || !EntityText.Safe(() => entity.IsValid) || _kept.Contains(EntityText.IndexOf(entity))) return;
             entity.Remove();
         });
     }

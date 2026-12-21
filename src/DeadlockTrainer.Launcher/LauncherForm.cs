@@ -115,7 +115,7 @@ public sealed class LauncherForm : Form
         _train.Controls.Add(new Label { Text = "Тренировки", Font = Ui.Title, AutoSize = true, Location = new Point(Pad - Theme.S(4), Theme.S(14)) });
         _train.Controls.Add(new Label
         {
-            Text = "Нажми на режим — сервер и игра поднимутся сами. Место, цель и бота для аима можно выбрать заранее.",
+            Text = "Нажми на режим — сервер и игра поднимутся сами. Настройки режима можно выбрать заранее на его карточке.",
             ForeColor = Theme.Muted,
             AutoSize = true,
             Location = new Point(Pad, Theme.S(62)),
@@ -131,6 +131,7 @@ public sealed class LauncherForm : Form
                 else if (card.Mode.Available) _ = LaunchAsync(card.Mode);
             };
             if (mode.Key == AimKey) AddAimOptions(card);
+            else if (mode.Options != null) AddModeOptions(card);
             _cards.Add(card);
             _train.Controls.Add(card);
             top += card.Height + Theme.S(8);
@@ -208,9 +209,10 @@ public sealed class LauncherForm : Form
         _matchesPage.Select(index, bottom);
     }
 
-    public void ShowResults()
+    public void ShowResults(string drill = "")
     {
         ShowPage(Page.Results);
+        if (drill.Length > 0) _resultsPage.Select(drill);
     }
 
     public void ShowSettings()
@@ -241,6 +243,22 @@ public sealed class LauncherForm : Form
                 }
                 _settings.Save(name, picker.Value);
             };
+            card.Controls.Add(picker);
+            right = picker.Left - Theme.S(8);
+        }
+        card.Reserved = card.Width - Theme.S(230) - right + Theme.S(24);
+    }
+
+    void AddModeOptions(ModeCard card)
+    {
+        var mode = card.Mode;
+        var right = card.Width - Theme.S(160);
+        foreach (var option in mode.Options!.Reverse())
+        {
+            var picker = new Picker(option.Caption) { Width = Theme.S(option.Width), Fill = Theme.Back };
+            picker.Location = new Point(right - picker.Width, (card.Height - picker.Height) / 2);
+            picker.SetOptions(option.Choices, _settings.Option(mode, option));
+            picker.Changed += () => _settings.SaveOption(mode, option, picker.Value);
             card.Controls.Add(picker);
             right = picker.Left - Theme.S(8);
         }
@@ -306,6 +324,7 @@ public sealed class LauncherForm : Form
         _session.Location = location.Length > 0 ? location : _settings.AimLocation;
         _session.Target = _settings.AimTarget;
         _session.Move = _settings.AimMove;
+        _session.Options = mode.Options == null ? Array.Empty<string>() : mode.Options.Select((o, i) => i == 0 && o.Choices.Any(c => c.Value == location) ? location : _settings.Option(mode, o)).ToArray();
         foreach (var card in _cards) card.Selected = card.Mode == mode;
         try
         {

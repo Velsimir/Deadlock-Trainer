@@ -35,6 +35,7 @@ public sealed class LauncherSettings
     public string AimLocation { get; set; } = "mid";
     public string AimTarget { get; set; } = "haze";
     public string AimMove { get; set; } = "medium";
+    public Dictionary<string, string> DrillOptions { get; set; } = new();
 
     bool _dataFixed;
     bool _logFixed;
@@ -84,6 +85,20 @@ public sealed class LauncherSettings
     public void Save(string name, string value)
     {
         SaveValue(name, value);
+    }
+
+    public string Option(TrainingMode mode, ModeOption option)
+    {
+        var saved = DrillOptions.TryGetValue(mode.Key + "." + option.Key, out var value) ? value : "";
+        return option.Choices.Any(c => c.Value == saved) ? saved : option.Choices[0].Value;
+    }
+
+    public void SaveOption(TrainingMode mode, ModeOption option, string value)
+    {
+        DrillOptions[mode.Key + "." + option.Key] = value;
+        var node = new JsonObject();
+        foreach (var (key, text) in DrillOptions) node[key] = text;
+        SaveValue(nameof(DrillOptions), node);
     }
 
     public void Save(string name, bool value)
