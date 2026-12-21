@@ -30,6 +30,7 @@ public sealed class LauncherSettings
     public string UpdateRepo { get; set; } = "";
     public string DeadworksRepo { get; set; } = "Deadworks-net/deadworks";
     public string ReleaseApi { get; set; } = "https://api.github.com";
+    public long SteamAccountId { get; set; }
 
     bool _dataFixed;
     bool _logFixed;

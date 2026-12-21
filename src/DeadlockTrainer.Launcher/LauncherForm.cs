@@ -2,8 +2,10 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class LauncherForm : Form
 {
-    static int ContentWidth => Theme.S(600);
-    static int Margin24 => Theme.S(24);
+    static int SideWidth => Theme.S(200);
+    static int PageWidth => Theme.S(880);
+    static int PageHeight => Theme.S(610);
+    static int Pad => Theme.S(24);
 
     const string DeadworksSite = "https://deadworks.net";
     const string ChatHint = "/drill aim";
@@ -11,6 +13,13 @@ public sealed class LauncherForm : Form
     readonly LauncherSettings _settings;
     readonly TrainerSession _session;
     readonly GameInstall _install;
+    readonly Panel _side = new();
+    readonly Panel _train = new();
+    readonly StatsPage _statsPage;
+    readonly NavButton _navTrain = new("Тренировки");
+    readonly NavButton _navStats = new("Статистика");
+    readonly Label _server = new();
+    readonly Button _stop;
     readonly FlowLayoutPanel _footer = new();
     readonly LinkLabel _updateLink = new();
     readonly LinkLabel _deadworksLink = new();
@@ -21,11 +30,8 @@ public sealed class LauncherForm : Form
     bool _restarting;
     readonly List<ModeCard> _cards = new();
     readonly Label _status = new();
-    readonly Button _launch = new();
-    readonly Button _stop = new();
     readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
     readonly CancellationTokenSource _cancel = new();
-    TrainingMode _selected = TrainingMode.All[0];
     bool _busy;
 
     public LauncherForm(LauncherSettings settings)
@@ -38,82 +44,106 @@ public sealed class LauncherForm : Form
         Text = "Deadlock Trainer";
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
-        Font = new Font("Segoe UI", 10f);
+        Font = Ui.Text;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
+        ClientSize = new Size(SideWidth + PageWidth, PageHeight);
 
-        var title = new Label
+        _side.Location = Point.Empty;
+        _side.Size = new Size(SideWidth, PageHeight);
+        _side.BackColor = Theme.Side;
+        _side.Controls.Add(new Label
         {
-            Text = "DEADLOCK TRAINER",
-            Font = new Font("Segoe UI Semibold", 20f),
+            Text = "DEADLOCK\nTRAINER",
+            Font = new Font("Segoe UI Semibold", 15f),
             ForeColor = Theme.Gold,
             AutoSize = true,
-            Location = new Point(Margin24 - Theme.S(4), Theme.S(16)),
-        };
-        var subtitle = new Label
+            Location = new Point(Theme.S(18), Theme.S(18)),
+        });
+
+        var navTop = Theme.S(98);
+        foreach (var nav in new[] { _navTrain, _navStats })
         {
-            Text = "Выбери режим тренировки. Остальное настраивается уже в игре.",
+            nav.Location = new Point(Theme.S(10), navTop);
+            nav.Size = new Size(SideWidth - Theme.S(20), Theme.S(42));
+            navTop += nav.Height + Theme.S(6);
+            _side.Controls.Add(nav);
+        }
+        _navTrain.Click += (_, _) => ShowPage(false);
+        _navStats.Click += (_, _) => ShowPage(true);
+
+        _server.Location = new Point(Theme.S(20), PageHeight - Theme.S(108));
+        _server.Size = new Size(SideWidth - Theme.S(30), Theme.S(22));
+        _server.Font = Ui.Small;
+        _side.Controls.Add(_server);
+
+        _stop = Ui.Flat("Выключить сервер", Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
+        _stop.Location = new Point(Theme.S(10), PageHeight - Theme.S(82));
+        _stop.Size = new Size(SideWidth - Theme.S(20), Theme.S(32));
+        _stop.Click += (_, _) => StopServer();
+        _side.Controls.Add(_stop);
+
+        _side.Controls.Add(new Label { Text = SelfUpdate.CurrentText, ForeColor = Theme.Border, Font = Ui.Small, AutoSize = true, Location = new Point(Theme.S(20), PageHeight - Theme.S(34)) });
+        Controls.Add(_side);
+
+        var inner = PageWidth - Pad * 2;
+        _train.Location = new Point(SideWidth, 0);
+        _train.Size = new Size(PageWidth, PageHeight);
+        _train.BackColor = Theme.Back;
+        _train.Controls.Add(new Label { Text = "Тренировки", Font = Ui.Title, AutoSize = true, Location = new Point(Pad - Theme.S(4), Theme.S(14)) });
+        _train.Controls.Add(new Label
+        {
+            Text = "Нажми на режим — сервер и игра поднимутся сами. Остальное настраивается уже в игре.",
             ForeColor = Theme.Muted,
             AutoSize = true,
-            Location = new Point(Margin24, Theme.S(66)),
-        };
-        Controls.Add(title);
-        Controls.Add(subtitle);
+            Location = new Point(Pad, Theme.S(62)),
+        });
 
-        var top = Theme.S(104);
+        var top = Theme.S(98);
         foreach (var mode in TrainingMode.All)
         {
-            var card = new ModeCard(mode) { Location = new Point(Margin24, top), Width = ContentWidth };
+            var card = new ModeCard(mode) { Location = new Point(Pad, top), Width = inner };
             card.Click += (_, _) =>
             {
                 if (card.Mode.Link != null) OpenLink(card.Mode.Link);
-                else Select(card.Mode);
-            };
-            card.DoubleClick += (_, _) =>
-            {
-                Select(card.Mode);
-                if (card.Mode.Available) _ = LaunchAsync();
+                else if (card.Mode.Available) _ = LaunchAsync(card.Mode);
             };
             _cards.Add(card);
-            Controls.Add(card);
+            _train.Controls.Add(card);
             top += card.Height + Theme.S(8);
         }
 
-        _status.Location = new Point(Margin24, top + Theme.S(8));
-        _status.Size = new Size(ContentWidth, Theme.S(48));
+        _status.Location = new Point(Pad, top + Theme.S(6));
+        _status.Size = new Size(inner, Theme.S(42));
         _status.ForeColor = Theme.Muted;
-        Controls.Add(_status);
+        _train.Controls.Add(_status);
 
-        StyleButton(_launch, "Запустить", Theme.Accent, Theme.AccentHover);
-        _launch.Font = new Font("Segoe UI Semibold", 13f);
-        _launch.Size = new Size(Theme.S(240), Theme.S(48));
-        _launch.Location = new Point(Margin24 + ContentWidth - _launch.Width, top + Theme.S(66));
-        _launch.Click += (_, _) => _ = LaunchAsync();
-        Controls.Add(_launch);
-
-        StyleButton(_stop, "Выключить сервер", Theme.Card, Theme.CardHover);
-        _stop.Size = new Size(Theme.S(200), Theme.S(48));
-        _stop.Location = new Point(Margin24, top + Theme.S(66));
-        _stop.Click += (_, _) => StopServer();
-        Controls.Add(_stop);
-
-        _footer.Location = new Point(Margin24 - Theme.S(3), top + Theme.S(66 + 48 + 14));
-        _footer.Size = new Size(ContentWidth + Theme.S(6), Theme.S(24));
+        _footer.Location = new Point(Pad - Theme.S(3), PageHeight - Theme.S(34));
+        _footer.Size = new Size(inner + Theme.S(6), Theme.S(24));
         _footer.WrapContents = false;
-        _footer.Controls.Add(new Label { Text = SelfUpdate.CurrentText, ForeColor = Theme.Border, AutoSize = true, Margin = new Padding(0, 0, Theme.S(14), 0) });
         AddFooterLink(_updateLink, Theme.Gold, () => _ = UpdateSelfAsync());
         AddFooterLink(_deadworksLink, Theme.Gold, () => _ = UpdateDeadworksAsync());
         AddFooterLink(_clientLink, Theme.Muted, () => OpenLink(DeadworksSite));
         AddFooterLink(_removeLink, Theme.Muted, () => RemoveFromGame());
         _clientLink.Text = "Меню в игре: нужен клиент Deadworks";
         _removeLink.Text = "Удалить из игры";
-        Controls.Add(_footer);
+        _train.Controls.Add(_footer);
+        Controls.Add(_train);
 
-        ClientSize = new Size(ContentWidth + Margin24 * 2, top + Theme.S(66 + 48 + 14 + 24) + Theme.S(14));
+        _statsPage = new StatsPage(settings, new Size(PageWidth, PageHeight), Pad) { Location = new Point(SideWidth, 0), Visible = false };
+        _statsPage.LaunchRequested += (mode, location) =>
+        {
+            if (_busy) return;
+            ShowPage(false);
+            _ = LaunchAsync(mode, location);
+        };
+        _statsPage.ReportChanged += () => _navStats.Badge = _statsPage.WeakLanes;
+        _navStats.Badge = _statsPage.WeakLanes;
+        Controls.Add(_statsPage);
 
-        Select(_selected);
+        ShowPage(false);
         RefreshState();
         _timer.Tick += (_, _) => OnTick();
         _timer.Start();
@@ -128,10 +158,14 @@ public sealed class LauncherForm : Form
         if (!Offline && _settings.CheckUpdates) _ = CheckUpdatesAsync();
     }
 
-    public void StartAutomatically(TrainingMode mode)
+    public void StartAutomatically(TrainingMode mode, string location = "")
     {
-        Select(mode);
-        Shown += (_, _) => _ = LaunchAsync();
+        Shown += (_, _) => _ = LaunchAsync(mode, location);
+    }
+
+    public void ShowStats()
+    {
+        ShowPage(true);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -151,21 +185,24 @@ public sealed class LauncherForm : Form
         }
 
         _cancel.Cancel();
+        _statsPage.Cancel();
         base.OnFormClosing(e);
     }
 
-    void Select(TrainingMode mode)
+    void ShowPage(bool stats)
     {
-        if (!mode.Available || _busy) return;
-        _selected = mode;
-        foreach (var card in _cards) card.Selected = card.Mode == mode;
+        _train.Visible = !stats;
+        _statsPage.Visible = stats;
+        _navTrain.Selected = !stats;
+        _navStats.Selected = stats;
     }
 
-    async Task LaunchAsync()
+    async Task LaunchAsync(TrainingMode mode, string location = "")
     {
         if (_busy) return;
         _busy = true;
-        _launch.Enabled = false;
+        _session.Location = location;
+        foreach (var card in _cards) card.Selected = card.Mode == mode;
         try
         {
             if (!_settings.DeadlockFound && !AskDeadlockDir())
@@ -176,7 +213,7 @@ public sealed class LauncherForm : Form
 
             await _install.PrepareAsync(ConfirmDeadworks, text => SetStatus(text, Theme.Muted), _cancel.Token);
 
-            var result = await _session.StartAsync(_selected, false, text => SetStatus(text, Theme.Muted), _cancel.Token);
+            var result = await _session.StartAsync(mode, false, text => SetStatus(text, Theme.Muted), _cancel.Token);
             if (result == LaunchResult.GameWithoutPanels)
             {
                 Activate();
@@ -189,12 +226,12 @@ public sealed class LauncherForm : Form
 
                 if (answer == DialogResult.Yes)
                 {
-                    await _session.RestartGameAsync(_selected, text => SetStatus(text, Theme.Muted), _cancel.Token);
+                    await _session.RestartGameAsync(mode, text => SetStatus(text, Theme.Muted), _cancel.Token);
                     result = LaunchResult.GameStarted;
                 }
                 else
                 {
-                    result = await _session.StartAsync(_selected, true, text => SetStatus(text, Theme.Muted), _cancel.Token);
+                    result = await _session.StartAsync(mode, true, text => SetStatus(text, Theme.Muted), _cancel.Token);
                 }
             }
 
@@ -205,11 +242,11 @@ public sealed class LauncherForm : Form
                 if (answer != DialogResult.Yes)
                 {
                     Clipboard.SetText(_settings.ConnectCommand);
-                    SetStatus($"Зайди вручную: открой консоль игры и вставь {_settings.ConnectCommand} (скопировано). Меню «{_selected.Title}» откроется само.", Theme.Gold);
+                    SetStatus($"Зайди вручную: открой консоль игры и вставь {_settings.ConnectCommand} (скопировано). Меню «{mode.Title}» откроется само.", Theme.Gold);
                     return;
                 }
 
-                await _session.RestartGameAsync(_selected, text => SetStatus(text, Theme.Muted), _cancel.Token);
+                await _session.RestartGameAsync(mode, text => SetStatus(text, Theme.Muted), _cancel.Token);
                 result = LaunchResult.GameStarted;
             }
 
@@ -220,7 +257,7 @@ public sealed class LauncherForm : Form
                 _ => "Deadlock запускается и заходит на сервер.",
             };
             var next = GameInfoPatcher.BootstrapInstalled(_settings.DeadlockDir)
-                ? $"Выбери героя — меню «{_selected.Title}» откроется само."
+                ? $"Выбери героя — меню «{mode.Title}» откроется само."
                 : $"Клиента Deadworks нет, меню в игре не покажется: выбери героя и напиши в чат {ChatHint}.";
             SetStatus($"{how} {next} Сервер выключится после выхода из игры.", Theme.Gold);
             if (result != LaunchResult.AlreadyOnServer || WindowState != FormWindowState.Minimized) WindowState = FormWindowState.Minimized;
@@ -432,8 +469,10 @@ public sealed class LauncherForm : Form
     void RefreshState()
     {
         var server = _session.ServerRunning;
-        _stop.Enabled = server && !_busy;
-        _launch.Enabled = !_busy;
+        _stop.Visible = server;
+        _stop.Enabled = !_busy;
+        _server.Text = server ? "●  Сервер работает" : "●  Сервер выключен";
+        _server.ForeColor = server ? Theme.AccentHover : Theme.Muted;
 
         _updateLink.Text = _selfRelease == null ? "" : $"Обновить до {_selfRelease.Tag}";
         _updateLink.Visible = _selfRelease != null;
@@ -454,18 +493,5 @@ public sealed class LauncherForm : Form
     void Log(string text)
     {
         LauncherLog.Line(_settings, text);
-    }
-
-    static void StyleButton(Button button, string text, Color back, Color hover)
-    {
-        button.Text = text;
-        button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = hover;
-        button.FlatAppearance.MouseDownBackColor = back;
-        button.BackColor = back;
-        button.ForeColor = Theme.Text;
-        button.Cursor = Cursors.Hand;
-        button.UseVisualStyleBackColor = false;
     }
 }

@@ -6,7 +6,7 @@ public sealed class ModeCard : Control
 {
     static readonly Font TitleFont = new("Segoe UI Semibold", 15f);
     static readonly Font TextFont = new("Segoe UI", 10f);
-    static readonly Font BadgeFont = new("Segoe UI Semibold", 9f);
+    static readonly Font BadgeFont = new("Segoe UI Semibold", 10f);
 
     bool _selected;
     bool _hover;
@@ -67,16 +67,16 @@ public sealed class ModeCard : Control
 
         var titleColor = active ? Theme.Text : Theme.Muted;
         TextRenderer.DrawText(g, Mode.Title, TitleFont, new Point(Theme.S(16), Theme.S(9)), titleColor, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, Mode.Description, TextFont, new Rectangle(Theme.S(17), Theme.S(44), Width - Theme.S(190), Theme.S(26)), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, Mode.Description, TextFont, new Rectangle(Theme.S(17), Theme.S(44), Width - Theme.S(230), Theme.S(26)), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
-        var badge = Mode.Badge ?? (Mode.Available ? "Доступно" : "В разработке");
+        var badge = Mode.Badge ?? (Mode.Available ? "Запустить" : "В разработке");
         var badgeColor = Mode.Available ? Theme.Accent : Mode.Link != null ? Theme.Link : Theme.Border;
         var size = TextRenderer.MeasureText(g, badge, BadgeFont, Size.Empty, TextFormatFlags.NoPadding);
-        var badgeBounds = new Rectangle(Width - size.Width - Theme.S(38), (Height - size.Height - Theme.S(10)) / 2, size.Width + Theme.S(20), size.Height + Theme.S(10));
-        using (var path = Rounded(badgeBounds, badgeBounds.Height / 2))
+        var badgeBounds = new Rectangle(Width - size.Width - Theme.S(52), (Height - size.Height - Theme.S(16)) / 2, size.Width + Theme.S(36), size.Height + Theme.S(16));
+        using (var path = Rounded(badgeBounds, Theme.S(6)))
         using (var brush = new SolidBrush(badgeColor))
             g.FillPath(brush, path);
-        TextRenderer.DrawText(g, badge, BadgeFont, new Point(badgeBounds.X + Theme.S(10), badgeBounds.Y + Theme.S(5)), active ? Theme.Text : Theme.Muted, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, badge, BadgeFont, new Point(badgeBounds.X + Theme.S(18), badgeBounds.Y + Theme.S(8)), active ? Theme.Text : Theme.Muted, TextFormatFlags.NoPadding);
     }
 
     static GraphicsPath Rounded(Rectangle bounds, int radius)
@@ -120,4 +120,10 @@ public static class Theme
     public static readonly Color Text = Color.White;
     public static readonly Color Muted = Color.FromArgb(159, 170, 180);
     public static readonly Color Error = Color.FromArgb(229, 138, 127);
+    public static readonly Color Side = Color.FromArgb(11, 14, 17);
+    public static readonly Color Track = Color.FromArgb(20, 26, 32);
+    public static readonly Color Mid = Color.FromArgb(217, 180, 74);
+    public static readonly Color LaneYellow = Color.FromArgb(217, 180, 74);
+    public static readonly Color LaneBlue = Color.FromArgb(79, 143, 208);
+    public static readonly Color LaneGreen = Color.FromArgb(60, 156, 100);
 }

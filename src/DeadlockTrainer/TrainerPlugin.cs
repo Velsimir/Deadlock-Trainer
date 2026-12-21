@@ -638,11 +638,13 @@ public class TrainerPlugin : DeadworksPluginBase
         _launchNoPanelPolls = 0;
 
         string mode;
+        string place;
         try
         {
             var stale = DateTime.Now - File.GetLastWriteTime(path) > TimeSpan.FromMinutes(LaunchStaleMinutes);
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             mode = document.RootElement.TryGetProperty("mode", out var value) ? value.GetString() ?? "" : "";
+            place = document.RootElement.TryGetProperty("location", out var where) && where.ValueKind == JsonValueKind.String ? where.GetString() ?? "" : "";
             File.Delete(path);
             if (stale)
             {
@@ -660,24 +662,28 @@ public class TrainerPlugin : DeadworksPluginBase
             return;
         }
 
-        Run("launch " + mode, () => ApplyLaunch(human, mode, panels));
+        Run($"launch {mode} {place}".TrimEnd(), () => ApplyLaunch(human, mode, place, panels));
     }
 
-    string ApplyLaunch(CCitadelPlayerController player, string mode, bool panels)
+    string ApplyLaunch(CCitadelPlayerController player, string mode, string place, bool panels)
     {
         var slot = player.Slot;
+        var location = place.Length == 0 ? null : AimCatalog.FindLocation(place);
         if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
         TeleportToMid(player);
         if (!panels)
         {
             Chat.PrintToChat(player, "Trainer: меню недоступно — игра запущена без панелей Deadworks.");
-            Chat.PrintToChat(player, "Старт из чата: /drill aim haze hard (abrams|venator|haze, easy|medium|hard)");
-            return "без панелей: перенос в мид, подсказка в чат";
+            Chat.PrintToChat(player, location == null
+                ? "Старт из чата: /drill aim haze hard (abrams|venator|haze, easy|medium|hard)"
+                : $"Старт из чата на линии «{location.Name}»: /drill aim haze hard {location.Key} (abrams|venator|haze, easy|medium|hard)");
+            return "без панелей: перенос в мид, подсказка в чат" + (location == null ? "" : $" ({location.Key})");
         }
         if (mode == "aim")
         {
+            if (location != null) _lastLocation = location;
             OpenSetup(player);
-            return "меню настройки тренировки открыто";
+            return "меню настройки тренировки открыто" + (location == null ? "" : $" ({location.Key})");
         }
 
         _ui.ShowMenuPage(slot, TrainerUi.MainPage);
@@ -771,6 +777,13 @@ public class TrainerPlugin : DeadworksPluginBase
             var stand = Bots.Add(Heroes.Haze, 2, place.Spot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
             var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
             return StartAim(controller, words.Length > 2 ? words[2] : "", words.Length > 3 ? words[3] : "", place.Key);
+        }
+
+        if (words[0] == "launchtest")
+        {
+            var stand = Bots.Add(Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
+            var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
+            return ApplyLaunch(controller, arg, words.Length > 2 ? words[2] : "", words.Length <= 3 || words[3] != "nopanels");
         }
 
         if (words[0] == "stopdrill") return StopDrill();
