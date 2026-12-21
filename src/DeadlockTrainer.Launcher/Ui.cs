@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace DeadlockTrainer.Launcher;
 
@@ -13,6 +14,20 @@ public static class Ui
     public static readonly Font Strong = new("Segoe UI Semibold", 10f);
     public static readonly Font Small = new("Segoe UI", 9f);
     public static readonly Font Caps = new("Segoe UI Semibold", 8.5f);
+
+    public static readonly Icon? AppIcon = ReadIcon();
+
+    static Icon? ReadIcon()
+    {
+        try
+        {
+            return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        }
+        catch (Exception e) when (e is IOException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     public static Color Grade(double percent)
     {
@@ -34,6 +49,11 @@ public static class Ui
     {
         var tail = count % 100 is >= 11 and <= 14 ? 5 : count % 10;
         return tail == 1 ? $"{count} матч" : tail is >= 2 and <= 4 ? $"{count} матча" : $"{count} матчей";
+    }
+
+    public static string InMatches(int count)
+    {
+        return count % 10 == 1 && count % 100 != 11 ? $"в {count} матче" : $"в {count} матчах";
     }
 
     public static void Bar(Graphics g, Rectangle bounds, double percent, Color color, bool marker)
@@ -91,6 +111,21 @@ public static class Ui
         button.FlatAppearance.MouseOverBackColor = hover;
         button.FlatAppearance.MouseDownBackColor = back;
         return button;
+    }
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr handle, string? application, string? ids);
+
+    public static void DarkScroll(Control control)
+    {
+        void Apply() => SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+        if (control.IsHandleCreated) Apply();
+        control.HandleCreated += (_, _) => Apply();
+    }
+
+    public static string Clock(int seconds)
+    {
+        return $"{seconds / 60}:{seconds % 60:00}";
     }
 
     public static void Open(string url)

@@ -5,7 +5,7 @@ namespace DeadlockTrainer.Launcher;
 public sealed class MatchCache
 {
     const string FileName = "match-cache.json";
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
     public long AccountId { get; set; }
@@ -104,9 +104,16 @@ public static class StatsService
         progress("Загружаю названия героев и предметов…");
         var catalog = await Catalog.LoadAsync(api, rules, settings.DataDir, cancel);
 
-        var report = StatsCalculator.Build(matches, accountId, rules, catalog);
-        progress("Загружаю картинки предметов…");
-        await ItemImages.DownloadAsync(api, settings.DataDir, report.DeathItems.Concat(report.Advice.SelectMany(a => a.Items)), cancel);
+        var counters = await Counters.LoadAsync(api, rules, settings.DataDir, StatsCalculator.KillerIds(matches, rules), progress, cancel);
+        limited |= counters.Limited;
+
+        var report = StatsCalculator.Build(matches, accountId, rules, catalog, counters);
+        progress("Загружаю картинки героев и предметов…");
+        var bought = matches.SelectMany(m => m.Bought).Select(b => b.ItemId).Distinct().Where(catalog.Shop.ContainsKey).Select(id => catalog.Shop[id]);
+        var items = catalog.Defense.Values.SelectMany(l => l).Concat(counters.Heroes.Keys.SelectMany(id => counters.For(id, "", catalog, rules))).Concat(bought);
+        await Pictures.DownloadAsync(api, settings.DataDir, Pictures.Items, items.Select(i => (i.Class, i.Image)), cancel);
+        var heroes = matches.SelectMany(m => m.Lethal.Select(s => s.HeroId).Append(m.HeroId)).Where(id => id != 0).Distinct();
+        await Pictures.DownloadAsync(api, settings.DataDir, Pictures.Heroes, heroes.Select(id => (id.ToString(), catalog.HeroImages.TryGetValue(id, out var url) ? url : "")), cancel);
         if (limited) report.Note = (report.Note + " Сайт ограничил число запросов — нажми «Обновить» позже.").Trim();
         File.WriteAllText(Path.Combine(settings.DataDir, StatsReport.FileName), JsonSerializer.Serialize(report, StatsRules.WriteOptions));
         return report;

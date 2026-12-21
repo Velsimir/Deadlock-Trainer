@@ -33,8 +33,8 @@
   `managed\plugins`, работающий сервер подхватывает её без рестарта (hot-reload).
 - Лаунчер: `src/DeadlockTrainer.Launcher/` (WinForms, `net10.0-windows`). Публикация:
   `dotnet publish src/DeadlockTrainer.Launcher/DeadlockTrainer.Launcher.csproj -c Release -o launcher`
-  (папка `launcher/` вне git, на рабочем столе ярлык «Deadlock Trainer»). Он пишет `data/launch.json`
-  с режимом и локацией аима, поднимает `deadworks.exe`, ждёт UDP 27067, запускает игру
+  (папка `launcher/` вне git, на рабочем столе ярлык «Deadlock Trainer Launcher»). Он пишет `data/launch.json`
+  с режимом, локацией, целью и уровнем бота аима (`mode`, `location`, `target`, `move`), поднимает `deadworks.exe`, ждёт UDP 27067, запускает игру
   `steam.exe -applaunch 1422450 +connect 127.0.0.1:27067` и выключает сервер после выхода из игры.
   Плагин (`PollLaunch`) ждёт игрока с героем и открывает меню режима. Режимы — `TrainingMode.All`.
   Игра уже открыта — `GameConsole` выводит её окно вперёд, жмёт клавишу консоли (`ConsoleKey`, F7),

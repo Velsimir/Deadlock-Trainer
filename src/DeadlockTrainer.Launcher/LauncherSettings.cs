@@ -31,6 +31,10 @@ public sealed class LauncherSettings
     public string DeadworksRepo { get; set; } = "Deadworks-net/deadworks";
     public string ReleaseApi { get; set; } = "https://api.github.com";
     public long SteamAccountId { get; set; }
+    public bool AutoRefreshStats { get; set; } = true;
+    public string AimLocation { get; set; } = "mid";
+    public string AimTarget { get; set; } = "haze";
+    public string AimMove { get; set; } = "medium";
 
     bool _dataFixed;
     bool _logFixed;
@@ -77,6 +81,21 @@ public sealed class LauncherSettings
         ResolveFolders();
     }
 
+    public void Save(string name, string value)
+    {
+        SaveValue(name, value);
+    }
+
+    public void Save(string name, bool value)
+    {
+        SaveValue(name, value);
+    }
+
+    public void Save(string name, long value)
+    {
+        SaveValue(name, value);
+    }
+
     void ResolveFolders()
     {
         var (pluginData, pluginLogs) = DeadlockFound ? ReadPluginFolders() : (null, null);
@@ -106,7 +125,7 @@ public sealed class LauncherSettings
         return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
-    static void SaveValue(string name, string value)
+    static void SaveValue(string name, JsonNode value)
     {
         JsonObject root;
         try

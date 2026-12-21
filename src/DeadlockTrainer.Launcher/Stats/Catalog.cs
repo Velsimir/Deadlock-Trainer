@@ -14,9 +14,11 @@ public sealed class CatalogSource
 public sealed class Catalog
 {
     const string FileName = "catalog.json";
-    const int CurrentVersion = 2;
+    const int CurrentVersion = 3;
     const string CritSuffix = "_crit";
     const string PermanentSection = "innate";
+    const string ShopType = "upgrade";
+    const string HeroPicture = "icon_image_small";
 
     static readonly Regex LeadingNumber = new(@"-?\d+([.,]\d+)?", RegexOptions.Compiled);
     static readonly Regex Svg = new("<svg.*?</svg>", RegexOptions.Compiled | RegexOptions.Singleline);
@@ -27,6 +29,8 @@ public sealed class Catalog
     public DateTime FetchedUtc { get; set; }
     public string Signature { get; set; } = "";
     public Dictionary<int, string> Heroes { get; set; } = new();
+    public Dictionary<int, string> HeroImages { get; set; } = new();
+    public Dictionary<long, DefenseItem> Shop { get; set; } = new();
     public Dictionary<string, CatalogSource> Sources { get; set; } = new();
     public Dictionary<string, List<DefenseItem>> Defense { get; set; } = new();
 
@@ -42,7 +46,11 @@ public sealed class Catalog
             using (var heroes = await api.HeroesAsync(rules.Language, cancel))
                 if (heroes != null && heroes.RootElement.ValueKind == JsonValueKind.Array)
                     foreach (var hero in heroes.RootElement.EnumerateArray())
-                        fresh.Heroes[Json.Int(hero, "id")] = Json.Text(hero, "name");
+                    {
+                        var id = Json.Int(hero, "id");
+                        fresh.Heroes[id] = Json.Text(hero, "name");
+                        if (hero.TryGetProperty("images", out var images) && Json.Text(images, HeroPicture) is { } url && url.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) fresh.HeroImages[id] = url;
+                    }
 
             using (var items = await api.ItemsAsync(rules.Language, cancel))
                 if (items != null && items.RootElement.ValueKind == JsonValueKind.Array)
@@ -95,9 +103,9 @@ public sealed class Catalog
         return list.Where(i => i.Cost <= rules.DefenseMaxCost).GroupBy(i => i.Cost).Select(g => g.MaxBy(i => i.Value)!).OrderBy(i => i.Cost).Take(rules.DefenseItems).ToList();
     }
 
-    public static bool IsUnnamed(string source)
+    public bool Named(string source)
     {
-        return source is "Ability" or "UnknownAbility" or "ability_unknown" or "Misc";
+        return source is "Bullet" or "Melee" || Find(source) != null;
     }
 
     CatalogSource? Find(string source)
@@ -116,6 +124,8 @@ public sealed class Catalog
 
         var shopable = item.TryGetProperty("shopable", out var flag) && flag.ValueKind == JsonValueKind.True;
         if (!shopable || cost <= 0 || !item.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object) return;
+        if (Json.Text(item, "type") == ShopType)
+            Shop[Json.Long(item, "id")] = new DefenseItem { Class = className, Name = name, Cost = cost, Image = Picture(item), Stats = Stats(properties), Description = Describe(item) };
         foreach (var (kind, keys) in rules.DefenseProperties)
         {
             var value = keys.Select(k => Value(properties, k)).DefaultIfEmpty(0).Max();
@@ -162,6 +172,11 @@ public sealed class Catalog
         var raw = property.ValueKind == JsonValueKind.Object ? Json.Text(property, "value") : property.ValueKind == JsonValueKind.String ? property.GetString() ?? "" : property.GetRawText();
         var match = LeadingNumber.Match(raw);
         return match.Success && double.TryParse(match.Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : 0;
+    }
+
+    public static Catalog? ReadCached(string dataDir)
+    {
+        return Read(Path.Combine(dataDir, FileName)) is { Version: CurrentVersion } cached ? cached : null;
     }
 
     static Catalog? Read(string path)

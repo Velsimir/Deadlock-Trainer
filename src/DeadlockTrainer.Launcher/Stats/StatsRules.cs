@@ -27,6 +27,12 @@ public sealed class StatsRules
     public int CatalogDays { get; set; } = 7;
     public int DefenseMaxCost { get; set; } = 3200;
     public int DefenseItems { get; set; } = 3;
+    public int KillersShown { get; set; } = 5;
+    public int CounterItems { get; set; } = 3;
+    public int CounterMaxCost { get; set; } = 3200;
+    public long CounterMinMatches { get; set; } = 5000;
+    public double CounterMinLift { get; set; } = 0.5;
+    public double AutoRefreshHours { get; set; } = 3;
     public string MovementLink { get; set; } = "https://hyperline.gg/movement";
 
     public Dictionary<string, LaneRule> Lanes { get; set; } = new()

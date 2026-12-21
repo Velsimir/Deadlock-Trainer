@@ -20,6 +20,11 @@ public sealed class StatsPage : Control
     readonly List<LaneCard> _lanes = new();
     readonly ToolTip _tips = new() { AutoPopDelay = 20000, InitialDelay = 300 };
     readonly CancellationTokenSource _cancel = new();
+    readonly Picker _mode = new("Режим");
+    readonly Picker _hero = new("Герой");
+    readonly Label _none = new();
+    StatsReport? _full;
+    StatsData? _data;
     StatsReport? _report;
     bool _busy;
 
@@ -61,6 +66,22 @@ public sealed class StatsPage : Control
         _lanesCaption.Location = new Point(padding, Theme.S(146));
         Controls.Add(_lanesCaption);
 
+        _mode.Size = new Size(Theme.S(150), Theme.S(24));
+        _mode.Location = new Point(padding + _inner - _mode.Width, Theme.S(140));
+        _mode.Changed += Render;
+        Controls.Add(_mode);
+        _hero.Size = new Size(Theme.S(200), Theme.S(24));
+        _hero.Location = new Point(_mode.Left - _hero.Width - Theme.S(8), Theme.S(140));
+        _hero.Changed += Render;
+        Controls.Add(_hero);
+
+        _none.Text = "По этому отбору матчей нет.";
+        _none.Font = new Font("Segoe UI", 11f);
+        _none.ForeColor = Theme.Muted;
+        _none.AutoSize = true;
+        _none.Location = new Point(padding, Theme.S(190));
+        Controls.Add(_none);
+
         _deaths = new DeathsPanel(settings) { Location = new Point(padding, Theme.S(518)), Size = new Size(_inner, Theme.S(78)) };
         _deaths.DetailsRequested += () => ShowSurvival(null);
         Controls.Add(_deaths);
@@ -78,14 +99,32 @@ public sealed class StatsPage : Control
         _load.Click += (_, _) => _ = RefreshAsync();
         Controls.Add(_load);
 
-        Display(StatsService.ReadReport(settings.DataDir));
+        Load(StatsService.ReadReport(settings.DataDir));
     }
 
     public event Action<TrainingMode, string>? LaunchRequested;
 
     public event Action? ReportChanged;
 
-    public int WeakLanes => _report == null ? 0 : _report.Advice.Select(a => a.Lane).Distinct().Count();
+    public StatsReport? Full => _full;
+
+    public StatsData? Data => _data;
+
+    public int WeakLanes => _full == null ? 0 : _full.Advice.Select(a => a.Lane).Distinct().Count();
+
+    public void AutoRefresh()
+    {
+        if (_full == null || _busy || !_settings.AutoRefreshStats) return;
+        var hours = (_data?.Rules ?? StatsRules.Load()).AutoRefreshHours;
+        if (_data == null || hours > 0 && DateTime.UtcNow - _full.BuiltUtc > TimeSpan.FromHours(hours)) _ = RefreshAsync();
+    }
+
+    public void ApplyFilter(MatchFilter filter)
+    {
+        _hero.Value = filter.HeroId.ToString();
+        _mode.Value = filter.Mode.ToString();
+        Render();
+    }
 
     public void Cancel()
     {
@@ -99,10 +138,22 @@ public sealed class StatsPage : Control
         form.ShowDialog(FindForm());
     }
 
-    void Display(StatsReport? report)
+    void Load(StatsReport? full)
     {
-        _report = report is { Matches: > 0 } ? report : null;
-        var has = _report != null;
+        _full = full is { Matches: > 0 } ? full : null;
+        _data = StatsData.Load(_settings, _full);
+        _mode.SetOptions([("все", "0"), ("рейтинг", MatchFilter.Ranked.ToString()), ("обычные", MatchFilter.Normal.ToString())], "0");
+        _hero.SetOptions(new[] { ("все", "0") }.Concat(_data?.Heroes() ?? []), "0");
+        Render();
+        ReportChanged?.Invoke();
+    }
+
+    void Render()
+    {
+        var filter = new MatchFilter(HeroId: _hero.Number, Mode: _mode.Number);
+        var filtered = _data != null && !filter.IsEmpty;
+        _report = filtered ? _data!.Build(filter) : _full;
+        var has = _report is { Matches: > 0 };
         foreach (var lane in _lanes)
         {
             Controls.Remove(lane);
@@ -110,29 +161,37 @@ public sealed class StatsPage : Control
         }
         _lanes.Clear();
 
-        _refresh.Visible = has;
+        _refresh.Visible = _full != null;
         _tiles.Visible = has;
         _lanesCaption.Visible = has;
         _deaths.Visible = has;
-        _intro.Visible = !has;
-        _load.Visible = !has;
-        ReportChanged?.Invoke();
-        if (_report is not { } r)
+        _mode.Visible = _data != null;
+        _hero.Visible = _data != null;
+        _none.Visible = _full != null && !has;
+        _intro.Visible = _full == null;
+        _load.Visible = _full == null;
+        if (_full == null)
         {
             _subtitle.Text = "";
             return;
         }
 
+        var updated = $"обновлено {_full.BuiltUtc.ToLocalTime():dd.MM HH:mm}";
+        if (_report is not { Matches: > 0 } r)
+        {
+            SetStatus($"Отобрано 0 из {_full.Matches} · {updated}", Theme.Muted);
+            return;
+        }
+
         var note = r.Note.Length > 0 ? " · " + r.Note : "";
-        SetStatus($"Последние {Ui.Matches(r.Matches)} · {Day(r.FromUnix):dd.MM} – {Day(r.ToUnix):dd.MM} · обновлено {r.BuiltUtc.ToLocalTime():dd.MM HH:mm}{note}", Theme.Muted);
+        var shown = filtered ? $"Отобрано {r.Matches} из {_full.Matches}" : $"Последние {Ui.Matches(r.Matches)}";
+        SetStatus($"{shown} · {Day(r.FromUnix):dd.MM} – {Day(r.ToUnix):dd.MM} · {updated}{note}", Theme.Muted);
         _tiles.Display(r);
         _deaths.Display(r);
-        var time = $"{r.SnapshotSeconds / 60}:{r.SnapshotSeconds % 60:00}";
-        _lanesCaption.Text = $"ЛИНИИ · ШКАЛА — В КАКОЙ ДОЛЕ МАТЧЕЙ К {time} ТЫ БЫЛ НЕ ХУЖЕ ДВУХ СОПЕРНИКОВ ПО ЛИНИИ";
+        _lanesCaption.Text = $"ЛИНИИ · ДОЛЯ МАТЧЕЙ, ГДЕ К {Ui.Clock(r.SnapshotSeconds)} ТЫ НЕ ХУЖЕ СОПЕРНИКОВ";
 
         var gap = Theme.S(10);
-        var count = Math.Max(1, Math.Min(3, r.Lanes.Count));
-        var width = (_inner - gap * (count - 1)) / count;
+        var width = (_inner - gap * 2) / 3;
         for (var i = 0; i < r.Lanes.Count && i < 3; i++)
         {
             var lane = r.Lanes[i];
@@ -156,7 +215,7 @@ public sealed class StatsPage : Control
         {
             var report = await Task.Run(() => StatsService.RunAsync(_settings, StatsRules.Load(), Progress, _cancel.Token));
             LauncherLog.Line(_settings, $"Статистика обновлена: матчей {report.Matches}, с подробностями {report.Detailed}, советов {report.Advice.Count}.");
-            if (!IsDisposed) Display(report);
+            if (!IsDisposed) Load(report);
         }
         catch (OperationCanceledException)
         {
@@ -210,7 +269,7 @@ public sealed class StatsPage : Control
         _subtitle.ForeColor = color;
         _subtitle.Text = text;
         _subtitle.Visible = true;
-        if (_report == null && color != Theme.Muted)
+        if (_full == null && color != Theme.Muted)
         {
             _subtitle.Location = new Point(_load.Left, _load.Bottom + Theme.S(12));
             _subtitle.Width = _inner;
@@ -265,12 +324,7 @@ sealed class TilesView : Control
 
     void Tile(Graphics g, int x, int width, string caption, string value, string note, Color color)
     {
-        Ui.Card(g, new Rectangle(x, 0, width - 1, Height - 1), Theme.Card);
-        var left = x + Theme.S(14);
-        TextRenderer.DrawText(g, caption, Ui.Small, new Rectangle(left, Theme.S(7), width - Theme.S(20), Theme.S(18)), Theme.Muted, Ui.Plain);
-        var size = TextRenderer.MeasureText(g, value, ValueFont, Size.Empty, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, value, ValueFont, new Point(left - Theme.S(1), Theme.S(25)), color, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, note, Ui.Small, new Rectangle(left + size.Width + Theme.S(8), Theme.S(37), width - size.Width - Theme.S(30), Theme.S(18)), Theme.Muted, Ui.Plain);
+        Blocks.Tile(g, new Rectangle(x, 0, width - 1, Height - 1), caption, value, note, color, ValueFont);
     }
 
     static Color Rate(WinRate rate)
@@ -448,6 +502,6 @@ sealed class DeathsPanel : Control
         var gap = Theme.S(14);
         var width = (Width - x - pad - gap * (items.Count - 1)) / items.Count;
         for (var i = 0; i < items.Count; i++)
-            ItemPainter.Draw(g, new Rectangle(x + (width + gap) * i, Theme.S(28), width, Theme.S(44)), items[i], ItemImages.Get(_settings.DataDir, items[i]), true);
+            ItemPainter.Draw(g, new Rectangle(x + (width + gap) * i, Theme.S(28), width, Theme.S(44)), items[i], Pictures.Item(_settings.DataDir, items[i].Class), true);
     }
 }

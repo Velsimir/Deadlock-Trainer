@@ -23,6 +23,9 @@ public sealed class ModeCard : Control
     public TrainingMode Mode { get; }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int Reserved { get; set; }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Selected
     {
         get => _selected;
@@ -67,7 +70,7 @@ public sealed class ModeCard : Control
 
         var titleColor = active ? Theme.Text : Theme.Muted;
         TextRenderer.DrawText(g, Mode.Title, TitleFont, new Point(Theme.S(16), Theme.S(9)), titleColor, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, Mode.Description, TextFont, new Rectangle(Theme.S(17), Theme.S(44), Width - Theme.S(230), Theme.S(26)), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, Mode.Description, TextFont, new Rectangle(Theme.S(17), Theme.S(44), Width - Theme.S(230) - Reserved, Theme.S(26)), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
         var badge = Mode.Badge ?? (Mode.Available ? "Запустить" : "В разработке");
         var badgeColor = Mode.Available ? Theme.Accent : Mode.Link != null ? Theme.Link : Theme.Border;

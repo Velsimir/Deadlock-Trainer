@@ -2,20 +2,32 @@ using System.Drawing.Drawing2D;
 
 namespace DeadlockTrainer.Launcher;
 
-public static class ItemImages
+public static class Pictures
 {
-    const string Folder = "items";
+    public const string Items = "items";
+    public const string Heroes = "heroes";
+    const int Parallel = 4;
 
     static readonly Dictionary<string, Image?> Loaded = new();
 
-    public static string PathOf(string dataDir, string className)
+    public static string PathOf(string dataDir, string folder, string key)
     {
-        return Path.Combine(dataDir, Folder, className + ".png");
+        return Path.Combine(dataDir, folder, key + ".png");
     }
 
-    public static Image? Get(string dataDir, DefenseItem item)
+    public static Image? Item(string dataDir, string className)
     {
-        var path = PathOf(dataDir, item.Class);
+        return Get(dataDir, Items, className);
+    }
+
+    public static Image? Hero(string dataDir, int heroId)
+    {
+        return heroId == 0 ? null : Get(dataDir, Heroes, heroId.ToString());
+    }
+
+    static Image? Get(string dataDir, string folder, string key)
+    {
+        var path = PathOf(dataDir, folder, key);
         if (Loaded.TryGetValue(path, out var known) && known != null) return known;
         Image? image = null;
         try
@@ -29,22 +41,28 @@ public static class ItemImages
         return image;
     }
 
-    public static async Task DownloadAsync(DeadlockApi api, string dataDir, IEnumerable<DefenseItem> items, CancellationToken cancel)
+    public static async Task DownloadAsync(DeadlockApi api, string dataDir, string folder, IEnumerable<(string Key, string Url)> pictures, CancellationToken cancel)
     {
-        foreach (var item in items.Where(i => i.Image.Length > 0 && i.Class.Length > 0).DistinctBy(i => i.Class))
+        var missing = pictures.Where(p => p.Key.Length > 0 && p.Url.Length > 0).DistinctBy(p => p.Key).Where(p => !File.Exists(PathOf(dataDir, folder, p.Key))).ToList();
+        if (missing.Count == 0) return;
+        Directory.CreateDirectory(Path.Combine(dataDir, folder));
+        using var gate = new SemaphoreSlim(Parallel);
+        await Task.WhenAll(missing.Select(async picture =>
         {
-            var path = PathOf(dataDir, item.Class);
-            if (File.Exists(path)) continue;
+            await gate.WaitAsync(cancel);
             try
             {
-                var bytes = await api.BytesAsync(item.Image, cancel);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                await File.WriteAllBytesAsync(path, bytes, cancel);
+                var bytes = await api.BytesAsync(picture.Url, cancel);
+                await File.WriteAllBytesAsync(PathOf(dataDir, folder, picture.Key), bytes, cancel);
             }
             catch (Exception e) when (e is HttpRequestException or IOException || e is TaskCanceledException && !cancel.IsCancellationRequested)
             {
             }
-        }
+            finally
+            {
+                gate.Release();
+            }
+        }));
     }
 }
 
@@ -56,7 +74,7 @@ public static class ItemPainter
     public static int Measure(DefenseItem item, int width)
     {
         var textWidth = width - Icon - Gap;
-        var height = Theme.S(22) + Line(item.Stats, Ui.Text, textWidth) + Line(item.Description, Ui.Small, textWidth);
+        var height = Theme.S(22) + Line(item.Note, Ui.Small, textWidth) + Line(item.Owned, Ui.Small, textWidth) + Line(item.Stats, Ui.Text, textWidth) + Line(item.Description, Ui.Small, textWidth);
         return Math.Max(Icon, height);
     }
 
@@ -94,10 +112,17 @@ public static class ItemPainter
         if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Rectangle(bounds.Right - costWidth, y + Theme.S(1), costWidth, Theme.S(20)), Theme.Gold, TextFormatFlags.NoPadding);
         y += Theme.S(22);
 
-        var statsHeight = Line(item.Stats, Ui.Text, width);
-        TextRenderer.DrawText(g, item.Stats, Ui.Text, new Rectangle(x, y, width, statsHeight), Theme.AccentHover, Ui.Wrap);
-        y += statsHeight;
-        TextRenderer.DrawText(g, item.Description, Ui.Small, new Rectangle(x, y, width, bounds.Bottom - y), Theme.Muted, Ui.Wrap);
+        y += Part(g, item.Note, Ui.Small, Theme.Gold, x, y, width);
+        y += Part(g, item.Owned, Ui.Small, item.Have ? Theme.AccentHover : Theme.Error, x, y, width);
+        y += Part(g, item.Stats, Ui.Text, Theme.AccentHover, x, y, width);
+        Part(g, item.Description, Ui.Small, Theme.Muted, x, y, width);
+    }
+
+    static int Part(Graphics g, string text, Font font, Color color, int x, int y, int width)
+    {
+        var height = Line(text, font, width);
+        if (height > 0) TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, height), color, Ui.Wrap);
+        return height;
     }
 
     static int Line(string text, Font font, int width)

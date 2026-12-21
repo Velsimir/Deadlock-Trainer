@@ -2,6 +2,15 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class LauncherForm : Form
 {
+    enum Page
+    {
+        Train,
+        Stats,
+        Matches,
+        Results,
+        Settings,
+    }
+
     static int SideWidth => Theme.S(200);
     static int PageWidth => Theme.S(880);
     static int PageHeight => Theme.S(610);
@@ -9,6 +18,7 @@ public sealed class LauncherForm : Form
 
     const string DeadworksSite = "https://deadworks.net";
     const string ChatHint = "/drill aim";
+    const string AimKey = "aim";
 
     readonly LauncherSettings _settings;
     readonly TrainerSession _session;
@@ -16,8 +26,14 @@ public sealed class LauncherForm : Form
     readonly Panel _side = new();
     readonly Panel _train = new();
     readonly StatsPage _statsPage;
+    readonly MatchesPage _matchesPage;
+    readonly ResultsPage _resultsPage;
+    readonly SettingsPage _settingsPage;
     readonly NavButton _navTrain = new("Тренировки");
     readonly NavButton _navStats = new("Статистика");
+    readonly NavButton _navMatches = new("Матчи");
+    readonly NavButton _navResults = new("Результаты");
+    readonly NavButton _navSettings = new("Настройки");
     readonly Label _server = new();
     readonly Button _stop;
     readonly FlowLayoutPanel _footer = new();
@@ -42,6 +58,7 @@ public sealed class LauncherForm : Form
         _session.GameInfoPatched += _install.MarkGameInfoPatched;
 
         Text = "Deadlock Trainer";
+        if (Ui.AppIcon != null) Icon = Ui.AppIcon;
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
         Font = Ui.Text;
@@ -64,15 +81,18 @@ public sealed class LauncherForm : Form
         });
 
         var navTop = Theme.S(98);
-        foreach (var nav in new[] { _navTrain, _navStats })
+        foreach (var nav in new[] { _navTrain, _navStats, _navMatches, _navResults, _navSettings })
         {
             nav.Location = new Point(Theme.S(10), navTop);
             nav.Size = new Size(SideWidth - Theme.S(20), Theme.S(42));
             navTop += nav.Height + Theme.S(6);
             _side.Controls.Add(nav);
         }
-        _navTrain.Click += (_, _) => ShowPage(false);
-        _navStats.Click += (_, _) => ShowPage(true);
+        _navTrain.Click += (_, _) => ShowPage(Page.Train);
+        _navStats.Click += (_, _) => ShowPage(Page.Stats);
+        _navMatches.Click += (_, _) => ShowPage(Page.Matches);
+        _navResults.Click += (_, _) => ShowPage(Page.Results);
+        _navSettings.Click += (_, _) => ShowPage(Page.Settings);
 
         _server.Location = new Point(Theme.S(20), PageHeight - Theme.S(108));
         _server.Size = new Size(SideWidth - Theme.S(30), Theme.S(22));
@@ -95,7 +115,7 @@ public sealed class LauncherForm : Form
         _train.Controls.Add(new Label { Text = "Тренировки", Font = Ui.Title, AutoSize = true, Location = new Point(Pad - Theme.S(4), Theme.S(14)) });
         _train.Controls.Add(new Label
         {
-            Text = "Нажми на режим — сервер и игра поднимутся сами. Остальное настраивается уже в игре.",
+            Text = "Нажми на режим — сервер и игра поднимутся сами. Место, цель и бота для аима можно выбрать заранее.",
             ForeColor = Theme.Muted,
             AutoSize = true,
             Location = new Point(Pad, Theme.S(62)),
@@ -110,6 +130,7 @@ public sealed class LauncherForm : Form
                 if (card.Mode.Link != null) OpenLink(card.Mode.Link);
                 else if (card.Mode.Available) _ = LaunchAsync(card.Mode);
             };
+            if (mode.Key == AimKey) AddAimOptions(card);
             _cards.Add(card);
             _train.Controls.Add(card);
             top += card.Height + Theme.S(8);
@@ -136,14 +157,23 @@ public sealed class LauncherForm : Form
         _statsPage.LaunchRequested += (mode, location) =>
         {
             if (_busy) return;
-            ShowPage(false);
+            ShowPage(Page.Train);
             _ = LaunchAsync(mode, location);
         };
-        _statsPage.ReportChanged += () => _navStats.Badge = _statsPage.WeakLanes;
-        _navStats.Badge = _statsPage.WeakLanes;
         Controls.Add(_statsPage);
 
-        ShowPage(false);
+        _matchesPage = new MatchesPage(settings, new Size(PageWidth, PageHeight), Pad) { Location = new Point(SideWidth, 0), Visible = false };
+        Controls.Add(_matchesPage);
+        _statsPage.ReportChanged += ShowReport;
+        ShowReport();
+
+        _resultsPage = new ResultsPage(settings, new Size(PageWidth, PageHeight), Pad) { Location = new Point(SideWidth, 0), Visible = false };
+        Controls.Add(_resultsPage);
+        _settingsPage = new SettingsPage(settings, new Size(PageWidth, PageHeight), Pad, AskDeadlockDir) { Location = new Point(SideWidth, 0), Visible = false };
+        _settingsPage.Changed += RefreshState;
+        Controls.Add(_settingsPage);
+
+        ShowPage(Page.Train);
         RefreshState();
         _timer.Tick += (_, _) => OnTick();
         _timer.Start();
@@ -155,7 +185,9 @@ public sealed class LauncherForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        if (!Offline && _settings.CheckUpdates) _ = CheckUpdatesAsync();
+        if (Offline) return;
+        if (_settings.CheckUpdates) _ = CheckUpdatesAsync();
+        _statsPage.AutoRefresh();
     }
 
     public void StartAutomatically(TrainingMode mode, string location = "")
@@ -163,9 +195,72 @@ public sealed class LauncherForm : Form
         Shown += (_, _) => _ = LaunchAsync(mode, location);
     }
 
-    public void ShowStats()
+    public void ShowStats(MatchFilter filter)
     {
-        ShowPage(true);
+        ShowPage(Page.Stats);
+        if (!filter.IsEmpty) _statsPage.ApplyFilter(filter);
+    }
+
+    public void ShowMatches(int index, bool bottom, MatchFilter filter)
+    {
+        ShowPage(Page.Matches);
+        if (!filter.IsEmpty) _matchesPage.ApplyFilter(filter);
+        _matchesPage.Select(index, bottom);
+    }
+
+    public void ShowResults()
+    {
+        ShowPage(Page.Results);
+    }
+
+    public void ShowSettings()
+    {
+        ShowPage(Page.Settings);
+    }
+
+    void AddAimOptions(ModeCard card)
+    {
+        var right = card.Width - Theme.S(160);
+        foreach (var (caption, options, name, width) in new[]
+        {
+            ("Бот", AimOptions.Moves, nameof(LauncherSettings.AimMove), 124),
+            ("Цель", AimOptions.Targets, nameof(LauncherSettings.AimTarget), 124),
+            ("Место", AimOptions.Locations, nameof(LauncherSettings.AimLocation), 166),
+        })
+        {
+            var picker = new Picker(caption) { Width = Theme.S(width), Fill = Theme.Back };
+            picker.Location = new Point(right - picker.Width, (card.Height - picker.Height) / 2);
+            picker.SetOptions(options, AimValue(name));
+            picker.Changed += () =>
+            {
+                switch (name)
+                {
+                    case nameof(LauncherSettings.AimMove): _settings.AimMove = picker.Value; break;
+                    case nameof(LauncherSettings.AimTarget): _settings.AimTarget = picker.Value; break;
+                    default: _settings.AimLocation = picker.Value; break;
+                }
+                _settings.Save(name, picker.Value);
+            };
+            card.Controls.Add(picker);
+            right = picker.Left - Theme.S(8);
+        }
+        card.Reserved = card.Width - Theme.S(230) - right + Theme.S(24);
+    }
+
+    string AimValue(string name)
+    {
+        return name switch
+        {
+            nameof(LauncherSettings.AimMove) => _settings.AimMove,
+            nameof(LauncherSettings.AimTarget) => _settings.AimTarget,
+            _ => _settings.AimLocation,
+        };
+    }
+
+    void ShowReport()
+    {
+        _navStats.Badge = _statsPage.WeakLanes;
+        _matchesPage.Display(_statsPage.Full, _statsPage.Data);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -189,19 +284,28 @@ public sealed class LauncherForm : Form
         base.OnFormClosing(e);
     }
 
-    void ShowPage(bool stats)
+    void ShowPage(Page page)
     {
-        _train.Visible = !stats;
-        _statsPage.Visible = stats;
-        _navTrain.Selected = !stats;
-        _navStats.Selected = stats;
+        _train.Visible = page == Page.Train;
+        _statsPage.Visible = page == Page.Stats;
+        _matchesPage.Visible = page == Page.Matches;
+        _navTrain.Selected = page == Page.Train;
+        _navStats.Selected = page == Page.Stats;
+        _navMatches.Selected = page == Page.Matches;
+        _navResults.Selected = page == Page.Results;
+        _navSettings.Selected = page == Page.Settings;
+        if (page == Page.Results) _resultsPage.Reload();
+        _resultsPage.Visible = page == Page.Results;
+        _settingsPage.Visible = page == Page.Settings;
     }
 
     async Task LaunchAsync(TrainingMode mode, string location = "")
     {
         if (_busy) return;
         _busy = true;
-        _session.Location = location;
+        _session.Location = location.Length > 0 ? location : _settings.AimLocation;
+        _session.Target = _settings.AimTarget;
+        _session.Move = _settings.AimMove;
         foreach (var card in _cards) card.Selected = card.Mode == mode;
         try
         {

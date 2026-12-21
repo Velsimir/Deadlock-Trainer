@@ -94,6 +94,7 @@ public static class MatchParser
         }
 
         record.Lethal = Lethal(info, slot, snapshotSeconds);
+        record.Bought = Json.Items(me, "items").Select(i => new BoughtItem { ItemId = Json.Long(i, "item_id"), Time = Json.Int(i, "game_time_s"), Sold = Json.Int(i, "sold_time_s") }).ToList();
         record.Details = true;
         return true;
     }

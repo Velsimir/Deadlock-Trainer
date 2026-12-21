@@ -2,12 +2,21 @@ namespace DeadlockTrainer.Launcher;
 
 public static class StatsCalculator
 {
-    const int RankedMode = 4;
+    public const int RankedMode = 4;
     const int CausesShown = 4;
     const int LaneCausesShown = 3;
     const double SecondKindPercent = 30;
+    const int MatchKillersShown = 5;
+    const int KillerCausesShown = 3;
 
-    public static StatsReport Build(List<MatchRecord> matches, long accountId, StatsRules rules, Catalog catalog)
+    public static List<int> KillerIds(List<MatchRecord> matches, StatsRules rules)
+    {
+        var ids = TopKillers(matches.SelectMany(m => m.Lethal), rules.KillersShown).Select(k => k.HeroId).ToList();
+        foreach (var match in matches) ids.AddRange(TopKillers(match.Lethal, MatchKillersShown).Select(k => k.HeroId));
+        return ids.Distinct().ToList();
+    }
+
+    public static StatsReport Build(List<MatchRecord> matches, long accountId, StatsRules rules, Catalog catalog, Counters counters)
     {
         var report = new StatsReport
         {
@@ -35,7 +44,65 @@ public static class StatsCalculator
         var lethal = matches.SelectMany(m => m.Lethal).ToList();
         report.DeathKinds = Kinds(lethal, s => s.Total, catalog);
         report.DeathCauses = Causes(lethal, s => s.Total, catalog, CausesShown);
-        report.DeathItems = Items(report.DeathKinds, rules, catalog);
+        report.DeathItems = Usage(Items(report.DeathKinds, rules, catalog), matches, catalog, "");
+
+        foreach (var killer in TopKillers(lethal, rules.KillersShown))
+        {
+            var own = lethal.Where(s => s.HeroId == killer.HeroId).ToList();
+            var name = catalog.Hero(killer.HeroId);
+            var against = matches.Where(m => m.Lethal.Any(s => s.HeroId == killer.HeroId && s.Total > 0)).ToList();
+            report.Killers.Add(new KillerReport
+            {
+                HeroId = killer.HeroId,
+                Hero = name,
+                Percent = killer.Percent,
+                Matches = against.Count,
+                Kinds = Kinds(own, s => s.Total, catalog),
+                Causes = Causes(own, s => s.Total, catalog, KillerCausesShown),
+                Items = Usage(counters.For(killer.HeroId, name, catalog, rules), against, catalog, ", где он тебя убивал"),
+            });
+        }
+
+        foreach (var match in matches.OrderByDescending(m => m.StartTime))
+        {
+            var kinds = Kinds(match.Lethal, s => s.Total, catalog);
+            var killers = TopKillers(match.Lethal, MatchKillersShown);
+            foreach (var killer in killers) killer.Hero = catalog.Hero(killer.HeroId);
+            var items = killers.Count > 0 ? counters.For(killers[0].HeroId, killers[0].Hero, catalog, rules) : [];
+            items.AddRange(Items(kinds.Take(1).ToList(), rules, catalog));
+            var purchases = Purchases(match, catalog);
+            foreach (var item in items)
+            {
+                item.Have = purchases.TryGetValue(item.Class, out var bought);
+                item.Owned = item.Have ? $"Куплен на {Clock(bought)}." : "В этом матче не покупал.";
+            }
+            report.MatchList.Add(new MatchReport
+            {
+                MatchId = match.MatchId,
+                StartTime = match.StartTime,
+                HeroId = match.HeroId,
+                Hero = catalog.Hero(match.HeroId),
+                Win = match.Win,
+                Ranked = match.MatchMode == RankedMode,
+                Kills = match.Kills,
+                Deaths = match.Deaths,
+                Assists = match.Assists,
+                Details = match.Details,
+                Lane = match.Lane,
+                LaneName = match.Lane == 0 ? "" : rules.LaneName(match.Lane),
+                Accuracy = Percent(match.HeroHits, match.HeroShots),
+                Me = match.Me,
+                Rivals = match.Rivals,
+                Killers = killers,
+                Kinds = kinds,
+                Causes = Causes(match.Lethal, s => s.Total, catalog, CausesShown),
+                Items = items,
+                Bought = match.Bought.Where(b => catalog.Shop.ContainsKey(b.ItemId)).OrderBy(b => b.Time)
+                    .Select(b => (Item: catalog.Shop[b.ItemId], Entry: b))
+                    .Select(p => new BoughtReport { Class = p.Item.Class, Name = p.Item.Name, Cost = p.Item.Cost, Image = p.Item.Image, Time = p.Entry.Time, Sold = p.Entry.Sold })
+                    .ToList(),
+            });
+        }
 
         var laned = matches.Where(m => m is { Me: not null, Rivals: not null }).ToList();
         var order = rules.Lanes.Keys.Select(k => int.TryParse(k, out var id) ? id : 0).ToList();
@@ -68,9 +135,9 @@ public static class StatsCalculator
     static void AddAdvice(StatsReport report, LaneReport lane, List<MatchRecord> matches, StatsRules rules, Catalog catalog)
     {
         var n = lane.Matches;
-        var time = $"{rules.SnapshotSeconds / 60}:{rules.SnapshotSeconds % 60:00}";
+        var time = Clock(rules.SnapshotSeconds);
         bool Often(int ahead) => n - ahead >= rules.ShareThreshold * n;
-        string Count(int ahead) => $"в {n - ahead} из {n} матчей";
+        string Count(int ahead) => $"в {n - ahead} из {OutOf(n)}";
         var title = lane.Name.ToLowerInvariant();
 
         var souls = Often(lane.SoulsAhead);
@@ -113,7 +180,7 @@ public static class StatsCalculator
             survival.Details.Add("Чаще всего: " + string.Join("; ", Causes(lethal, s => s.Early, catalog, LaneCausesShown).Select(Describe)) + ".");
             survival.Kinds = kinds;
             survival.Causes = Causes(lethal, s => s.Early, catalog, LaneCausesShown);
-            survival.Items = Items(kinds, rules, catalog);
+            survival.Items = Usage(Items(kinds, rules, catalog), matches, catalog, " на этой линии");
         }
         else
         {
@@ -136,6 +203,49 @@ public static class StatsCalculator
         return result;
     }
 
+    static Dictionary<string, int> Purchases(MatchRecord match, Catalog catalog)
+    {
+        var result = new Dictionary<string, int>();
+        foreach (var bought in match.Bought.OrderBy(b => b.Time))
+            if (catalog.Shop.TryGetValue(bought.ItemId, out var item)) result.TryAdd(item.Class, bought.Time);
+        return result;
+    }
+
+    static List<DefenseItem> Usage(List<DefenseItem> items, List<MatchRecord> matches, Catalog catalog, string where)
+    {
+        var detailed = matches.Where(m => m.Details).Select(m => Purchases(m, catalog)).ToList();
+        if (detailed.Count == 0) return items;
+        foreach (var item in items)
+        {
+            var count = detailed.Count(p => p.ContainsKey(item.Class));
+            item.Have = count * 2 >= detailed.Count;
+            item.Owned = count == 0 ? $"Не покупал ни разу за {Ui.Matches(detailed.Count)}{where}." : $"Покупал в {count} из {OutOf(detailed.Count)}{where}.";
+        }
+        return items;
+    }
+
+    static string OutOf(int count)
+    {
+        return count % 10 == 1 && count % 100 != 11 ? $"{count} матча" : $"{count} матчей";
+    }
+
+    static string Clock(int seconds)
+    {
+        return $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    static List<KillerShare> TopKillers(IEnumerable<LethalSource> lethal, int count)
+    {
+        var list = lethal.Where(s => s.Total > 0).ToList();
+        var total = list.Sum(s => (double)s.Total);
+        if (total <= 0) return [];
+        return list.Where(s => s.HeroId != 0).GroupBy(s => s.HeroId)
+            .Select(g => new KillerShare { HeroId = g.Key, Percent = 100.0 * g.Sum(s => s.Total) / total })
+            .OrderByDescending(k => k.Percent).ThenBy(k => k.HeroId)
+            .Take(count)
+            .ToList();
+    }
+
     static List<KindShare> Kinds(List<LethalSource> lethal, Func<LethalSource, int> amount, Catalog catalog)
     {
         var total = lethal.Sum(amount);
@@ -150,7 +260,7 @@ public static class StatsCalculator
     {
         var total = lethal.Sum(amount);
         if (total <= 0) return [];
-        return lethal.Where(s => !Catalog.IsUnnamed(s.Source)).GroupBy(s => (Name: catalog.SourceName(s.Source), Hero: catalog.Hero(s.HeroId)))
+        return lethal.Where(s => catalog.Named(s.Source)).GroupBy(s => (Name: catalog.SourceName(s.Source), Hero: catalog.Hero(s.HeroId)))
             .Select(g => new DeathCause { Name = g.Key.Name, Hero = g.Key.Hero, Kind = catalog.Kind(g.First().Source), Percent = 100.0 * g.Sum(amount) / total })
             .OrderByDescending(c => c.Percent)
             .Take(count)

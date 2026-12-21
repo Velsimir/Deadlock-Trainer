@@ -41,6 +41,11 @@ public sealed class DeadlockApi
         return GetAsync("/v1/assets/items?language=" + Uri.EscapeDataString(language), cancel);
     }
 
+    public Task<JsonDocument?> ItemStatsAsync(int enemyHeroId, CancellationToken cancel)
+    {
+        return GetAsync("/v1/analytics/item-stats" + (enemyHeroId > 0 ? "?enemy_hero_ids=" + enemyHeroId : ""), cancel);
+    }
+
     public Task<byte[]> BytesAsync(string url, CancellationToken cancel)
     {
         return Http.GetByteArrayAsync(url, cancel);
