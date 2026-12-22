@@ -263,7 +263,6 @@ public sealed class LauncherForm : FrameForm
 
     void ShowReport()
     {
-        _nav[(int)Page.Stats].Badge = _statsPage.WeakLanes;
         _matchesPage.Display(_statsPage.Full, _statsPage.Data);
         ShowDay();
     }

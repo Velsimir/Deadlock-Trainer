@@ -472,12 +472,10 @@ public sealed class Toggle : Painted
 public sealed class NavButton : Painted
 {
     static readonly Font NavFont = Fonts.Mono(11.5f);
-    static readonly Font BadgeFont = Fonts.Mono(8.5f);
 
     readonly Fade _hover;
     readonly Fade _select;
     bool _selected;
-    int _badge;
 
     public NavButton(string text)
     {
@@ -499,17 +497,6 @@ public sealed class NavButton : Painted
         }
     }
 
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public int Badge
-    {
-        get => _badge;
-        set
-        {
-            _badge = value;
-            Invalidate();
-        }
-    }
-
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prepare(e, Theme.Side);
@@ -519,13 +506,6 @@ public sealed class NavButton : Painted
 
         var ink = Motion.Mix(_hover.Mix(Theme.LightMuted, Color.White), Theme.Text, _select.Value);
         TextRenderer.DrawText(g, Text, NavFont, new Rectangle(Theme.S(22), 0, Width - Theme.S(66), Height), ink, Ui.Plain | TextFormatFlags.VerticalCenter);
-        if (_badge <= 0) return;
-
-        var size = Theme.S(20);
-        var bounds = new Rectangle(Width - size - Theme.S(28), (Height - size) / 2, size, size);
-        using (var brush = new SolidBrush(Theme.Accent))
-            g.FillEllipse(brush, bounds);
-        TextRenderer.DrawText(g, _badge.ToString(), BadgeFont, bounds, Theme.OnAccent, Ui.Raw | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
 

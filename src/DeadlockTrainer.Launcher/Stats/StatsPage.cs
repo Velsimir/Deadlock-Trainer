@@ -63,8 +63,6 @@ public sealed class StatsPage : PageBase
 
     public StatsData? Data => _data;
 
-    public int WeakLanes => _full == null ? 0 : _full.Advice.Select(a => a.Lane).Distinct().Count();
-
     public void AutoRefresh()
     {
         if (_full == null || _busy || !_settings.AutoRefreshStats || DateTime.UtcNow < _nextTryUtc) return;
