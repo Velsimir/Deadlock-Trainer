@@ -62,7 +62,7 @@ public static class GitHubReleases
         await using var written = File.OpenRead(path);
         var actual = Convert.ToHexString(await SHA256.HashDataAsync(written, cancel));
         if (!actual.Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Файл {asset.Name} скачан с ошибкой: контрольная сумма не совпала.");
+            throw new InvalidOperationException(L.T($"Файл {asset.Name} скачан с ошибкой: контрольная сумма не совпала.", $"File {asset.Name} is corrupted: the checksum does not match."));
     }
 
     public static Version? ParseTag(string tag)

@@ -175,7 +175,7 @@ public static class GameInfoPatcher
             }
         }
 
-        throw new InvalidOperationException("В gameinfo.gi не найден раздел SearchPaths.");
+        throw new InvalidOperationException(L.T("В gameinfo.gi не найден раздел SearchPaths.", "SearchPaths section not found in gameinfo.gi."));
     }
 
     static bool IsOwnedEntry(string line)

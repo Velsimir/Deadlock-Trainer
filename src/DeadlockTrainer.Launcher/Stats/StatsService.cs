@@ -57,21 +57,21 @@ public static class StatsService
     public static async Task<StatsReport> RunAsync(LauncherSettings settings, StatsRules rules, Action<string> progress, CancellationToken cancel)
     {
         var accountId = AccountId(settings);
-        if (accountId == 0) throw new InvalidOperationException("Не нашёл аккаунт Steam на этом компьютере. Впиши его номер в launcher.json: \"SteamAccountId\".");
+        if (accountId == 0) throw new InvalidOperationException(L.T("Не нашёл аккаунт Steam на этом компьютере. Впиши его номер в разделе «Настройки».", "No Steam account found on this computer. Enter its number in Settings."));
 
         var api = new DeadlockApi(rules.ApiBase);
-        progress("Загружаю историю матчей…");
+        progress(L.T("Загружаю историю матчей…", "Loading match history…"));
         List<MatchRecord> matches;
         using (var history = await api.HistoryAsync(accountId, cancel))
             matches = history == null ? [] : MatchParser.History(history.RootElement, rules.MatchCount);
-        if (matches.Count == 0) throw new InvalidOperationException("На deadlock-api.com нет матчей этого аккаунта Steam.");
+        if (matches.Count == 0) throw new InvalidOperationException(L.T("На deadlock-api.com нет матчей этого аккаунта Steam.", "deadlock-api.com has no matches for this Steam account."));
 
         var cache = MatchCache.Load(settings.DataDir, accountId, rules.SnapshotSeconds);
         var known = cache.Matches.Where(m => m.Details).ToDictionary(m => m.MatchId);
         for (var i = 0; i < matches.Count; i++)
             if (known.TryGetValue(matches[i].MatchId, out var saved)) matches[i] = saved;
 
-        var missing = matches.Where(m => !m.Details).ToList();
+        var missing = matches.Where(m => !m.Complete).ToList();
         var done = 0;
         var limited = false;
         using var gate = new SemaphoreSlim(Parallel);
@@ -94,27 +94,28 @@ public static class StatsService
             finally
             {
                 gate.Release();
-                progress($"Загружаю подробности матчей: {Interlocked.Increment(ref done)} из {missing.Count}…");
+                var count = Interlocked.Increment(ref done);
+                progress(L.T($"Загружаю подробности матчей: {count} из {missing.Count}…", $"Loading match details: {count} of {missing.Count}…"));
             }
         }));
 
         cache.Matches = matches;
         cache.Save(settings.DataDir);
 
-        progress("Загружаю названия героев и предметов…");
+        progress(L.T("Загружаю названия героев и предметов…", "Loading hero and item names…"));
         var catalog = await Catalog.LoadAsync(api, rules, settings.DataDir, cancel);
 
         var counters = await Counters.LoadAsync(api, rules, settings.DataDir, StatsCalculator.KillerPairs(matches, rules), progress, cancel);
         limited |= counters.Limited;
 
         var report = StatsCalculator.Build(matches, accountId, rules, catalog, counters);
-        progress("Загружаю картинки героев и предметов…");
-        var bought = matches.SelectMany(m => m.Bought).Select(b => b.ItemId).Distinct().Where(catalog.Shop.ContainsKey).Select(id => catalog.Shop[id]);
-        var items = catalog.Defense.Values.SelectMany(l => l).Concat(counters.Known.SelectMany(p => counters.For(p.Me, p.Enemy, "", "", catalog, rules))).Concat(bought);
+        progress(L.T("Загружаю картинки героев и предметов…", "Loading hero and item pictures…"));
+        var used = counters.Own.Values.SelectMany(o => o.Items.Keys).Concat(matches.SelectMany(m => m.Bought).Select(b => b.ItemId)).Distinct().Where(catalog.Shop.ContainsKey).Select(id => catalog.Shop[id]);
+        var items = catalog.Defense.Values.SelectMany(l => l).Concat(used);
         await Pictures.DownloadAsync(api, settings.DataDir, Pictures.Items, items.Select(i => (i.Class, i.Image)), cancel);
-        var heroes = matches.SelectMany(m => m.Lethal.Select(s => s.HeroId).Append(m.HeroId)).Where(id => id != 0).Distinct();
+        var heroes = matches.SelectMany(m => m.Lethal.Select(s => s.HeroId).Concat(m.Enemies).Append(m.HeroId)).Where(id => id != 0).Distinct();
         await Pictures.DownloadAsync(api, settings.DataDir, Pictures.Heroes, heroes.Select(id => (id.ToString(), catalog.HeroImages.TryGetValue(id, out var url) ? url : "")), cancel);
-        if (limited) report.Note = (report.Note + " Сайт ограничил число запросов — нажми «Обновить» позже.").Trim();
+        if (limited) report.Note = (report.Note + L.T(" Сайт ограничил число запросов — нажми «Обновить» позже.", " The site is limiting requests — press Refresh later.")).Trim();
         File.WriteAllText(Path.Combine(settings.DataDir, StatsReport.FileName), JsonSerializer.Serialize(report, StatsRules.WriteOptions));
         return report;
     }

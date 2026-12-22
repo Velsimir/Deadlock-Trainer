@@ -10,14 +10,16 @@ public sealed class ItemCounts
     public Dictionary<long, long> Items { get; set; } = new();
 }
 
+public sealed record LineupSignal(DefenseItem Item, double Score, double Usual, double Share, List<int> Because);
+
 public sealed class Counters
 {
+    const double PriorMatches = 1000;
+
     public const int CurrentVersion = 2;
 
     const string FileName = "counters.json";
     const int Parallel = 4;
-
-    static readonly CultureInfo Russian = CultureInfo.GetCultureInfo("ru-RU");
 
     public int Version { get; set; }
     public DateTime TotalsUtc { get; set; }
@@ -69,7 +71,8 @@ public sealed class Counters
             finally
             {
                 gate.Release();
-                progress($"Загружаю, что покупают против героев: {Interlocked.Increment(ref done)} из {jobs.Count}…");
+                var count = Interlocked.Increment(ref done);
+                progress(L.T($"Загружаю, что покупают против героев: {count} из {jobs.Count}…", $"Loading what players buy against heroes: {count} of {jobs.Count}…"));
             }
         }));
 
@@ -109,10 +112,47 @@ public sealed class Counters
                 Image = item.Image,
                 Stats = item.Stats,
                 Description = item.Description,
-                Against = $"Против героя {enemyName}",
-                Note = $"На герое {myName} против героя {enemyName} его берут в {Number(share)}% матчей — в {Number(share / before)} раза чаще обычного ({Number(before)}%).",
+                Against = L.T($"Против героя {enemyName}", $"Against {enemyName}"),
+                Note = L.T(
+                    $"На герое {myName} против героя {enemyName} его берут в {Number(share)}% матчей — в {Number(share / before)} раза чаще обычного ({Number(before)}%).",
+                    $"On {myName} against {enemyName} it is bought in {Number(share)}% of matches — {Number(share / before)} times more often than usual ({Number(before)}%)."),
             });
         return result;
+    }
+
+    public List<LineupSignal>? ForLineup(int me, IReadOnlyList<(int Hero, double Weight)> enemies, Catalog catalog, StatsRules rules)
+    {
+        if (!Own.TryGetValue(me, out var usual) || !HeroMatches.TryGetValue(me, out var heroMatches) || heroMatches <= 0) return null;
+        var known = new List<(int Hero, double Weight, Dictionary<long, long> Items, long Matches)>();
+        foreach (var (hero, weight) in enemies)
+            if (Pairs.TryGetValue(Key(me, hero), out var versus) && PairMatches.TryGetValue(Key(me, hero), out var matches) && matches > 0) known.Add((hero, weight, versus.Items, matches));
+        if (known.Count == 0) return null;
+
+        var result = new List<LineupSignal>();
+        foreach (var (id, count) in usual.Items)
+        {
+            if (count < rules.CounterMinMatches || !catalog.Shop.TryGetValue(id, out var item)) continue;
+            var before = Math.Clamp((double)count / heroMatches, 0.0001, 0.9999);
+            var shifts = known.Select(e => (e.Hero, e.Weight, Shift: Logit((e.Items.GetValueOrDefault(id) + PriorMatches * before) / (e.Matches + PriorMatches)) - Logit(before))).ToList();
+            var share = Share(Logit(before) + shifts.Sum(s => s.Shift));
+            var personal = Share(Logit(before) + shifts.Sum(s => s.Shift * s.Weight));
+            var growth = 100 * (share - before);
+            var score = 100 * (personal - before);
+            if (growth < rules.LineupMinGrowth || score < rules.LineupMinGrowth || share / before < rules.LineupMinRatio) continue;
+            var because = shifts.Where(s => s.Shift > 0).OrderByDescending(s => s.Shift * s.Weight).Take(2).Select(s => s.Hero).ToList();
+            result.Add(new LineupSignal(item, score, 100 * before, 100 * share, because));
+        }
+        return result;
+    }
+
+    static double Logit(double share)
+    {
+        return Math.Log(share / (1 - share));
+    }
+
+    static double Share(double logit)
+    {
+        return 1 / (1 + Math.Exp(-logit));
     }
 
     public static Counters ReadCached(string dataDir)
@@ -187,7 +227,7 @@ public sealed class Counters
 
     static string Number(double value)
     {
-        return value.ToString("0.0", Russian);
+        return value.ToString("0.0", L.Culture);
     }
 
     static Counters? Read(string path)

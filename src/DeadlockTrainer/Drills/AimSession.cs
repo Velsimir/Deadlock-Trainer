@@ -97,7 +97,7 @@ public sealed class AimSession
         {
             _returnAtMs = now + Math.Max(1, _config.Aim.ReturnSeconds) * 1000L;
             _log.Line($"session: outside at {pawn.Position.X:F0},{pawn.Position.Y:F0},{pawn.Position.Z:F0}, return in {_config.Aim.ReturnSeconds}");
-            if (!_ui.HasPanels(Slot)) Chat.PrintToChat(_player, $"[Trainer] Вне арены: возврат через {_config.Aim.ReturnSeconds} с");
+            if (!_ui.HasPanels(Slot)) Chat.PrintToChat(_player, L.T($"[Trainer] Вне арены: возврат через {_config.Aim.ReturnSeconds} с", $"[Trainer] Out of the arena: back in {_config.Aim.ReturnSeconds} s"));
         }
 
         var left = (int)Math.Ceiling((_returnAtMs - now) / 1000.0);
@@ -112,7 +112,7 @@ public sealed class AimSession
 
         if (left == _returnShown) return;
         _returnShown = left;
-        _ui.SetNotice(Slot, $"ВНЕ АРЕНЫ — возврат через {left}");
+        _ui.SetNotice(Slot, L.T($"ВНЕ АРЕНЫ — возврат через {left}", $"OUT OF THE ARENA — back in {left}"));
     }
 
     public void TeleportToStart()

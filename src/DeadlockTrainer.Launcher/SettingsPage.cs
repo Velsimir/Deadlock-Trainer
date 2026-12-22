@@ -1,85 +1,48 @@
 namespace DeadlockTrainer.Launcher;
 
-public sealed class SettingsPage : Control
+public sealed class SettingsPage : PageBase
 {
     const long SteamIdBase = 76561197960265728;
 
     static readonly string[] ConsoleKeys = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
 
-    readonly LauncherSettings _settings;
-    readonly Func<bool> _pickDeadlock;
-    readonly int _padding;
-    readonly int _inner;
-    readonly TextBox _account = new();
-    readonly Label _accountHint = new();
-    readonly Label _deadlock = new();
-    readonly Label _saved = new();
-    int _top;
+    sealed record Row(Label Caption, Control[] Controls, Label? Hint, int Height);
 
-    public SettingsPage(LauncherSettings settings, Size size, int padding, Func<bool> pickDeadlock)
+    readonly LauncherSettings _settings;
+    readonly Panel _panel = new() { AutoScroll = true, BackColor = Theme.Back };
+    readonly List<Row> _rows = new();
+    readonly TextField _account;
+    readonly Label _accountHint;
+    readonly Label _deadlock = new() { UseMnemonic = false, Font = Ui.Text, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+
+    public SettingsPage(LauncherSettings settings, Func<bool> pickDeadlock) : base(L.T("Настройки", "Settings"))
     {
         _settings = settings;
-        _pickDeadlock = pickDeadlock;
-        _padding = padding;
-        Size = size;
-        BackColor = Theme.Back;
-        ForeColor = Theme.Text;
-        _inner = size.Width - padding * 2;
+        Ui.DarkScroll(_panel);
+        Controls.Add(_panel);
 
-        Controls.Add(new Label { Text = "Настройки", Font = Ui.Title, AutoSize = true, Location = new Point(padding - Theme.S(4), Theme.S(14)) });
-        _saved.ForeColor = Theme.AccentHover;
-        _saved.Font = Ui.Text;
-        _saved.AutoSize = true;
-        _saved.Location = new Point(padding + Theme.S(190), Theme.S(28));
-        Controls.Add(_saved);
+        var app = new Picker(L.T("Приложение", "App")) { Width = Theme.S(200) };
+        app.SetOptions([("Русский", L.RussianKey), ("English", L.EnglishKey)], L.Key);
+        app.Changed += () => ChangeLanguage(nameof(LauncherSettings.AppLanguage), settings.AppLanguage = app.Value);
+        var names = new Picker(L.T("Герои и предметы", "Heroes and items")) { Width = Theme.S(230) };
+        names.SetOptions([("Русский", L.RussianNames), ("English", L.EnglishNames)], L.NamesKey);
+        names.Changed += () => ChangeLanguage(nameof(LauncherSettings.NamesLanguage), settings.NamesLanguage = names.Value);
+        Add(L.T("ЯЗЫК", "LANGUAGE"), L.T("Меню в игре следует за языком приложения.", "The in-game menu follows the app language."), 28, app, names);
 
-        _top = Theme.S(74);
-        Caption("STEAM-АККАУНТ ДЛЯ СТАТИСТИКИ");
-        _account.BorderStyle = BorderStyle.FixedSingle;
-        _account.BackColor = Theme.Card;
-        _account.ForeColor = Theme.Text;
-        _account.Font = Ui.Text;
-        _account.MaxLength = 17;
-        _account.Location = new Point(padding, _top);
-        _account.Width = Theme.S(180);
-        _account.Text = settings.SteamAccountId == 0 ? "" : settings.SteamAccountId.ToString();
-        _account.Leave += (_, _) => SaveAccount();
-        _account.KeyDown += (_, e) =>
+        _account = new TextField(L.T("номер или SteamID64", "number or SteamID64"), 17) { Width = Theme.S(200) };
+        _account.Value = settings.SteamAccountId == 0 ? "" : settings.SteamAccountId.ToString();
+        _account.Committed += SaveAccount;
+        _accountHint = Add(L.T("STEAM-АККАУНТ ДЛЯ СТАТИСТИКИ", "STEAM ACCOUNT FOR STATISTICS"), " ", 36, _account)!;
+
+        var change = Button(L.T("Изменить…", "Change…"), () =>
         {
-            if (e.KeyCode != Keys.Enter) return;
-            e.SuppressKeyPress = true;
-            SaveAccount();
-        };
-        Controls.Add(_account);
-        _accountHint.ForeColor = Theme.Muted;
-        _accountHint.Font = Ui.Small;
-        _accountHint.Location = new Point(padding + _account.Width + Theme.S(12), _top);
-        _accountHint.Size = new Size(_inner - _account.Width - Theme.S(12), Theme.S(40));
-        Controls.Add(_accountHint);
-        _top += Theme.S(52);
-
-        Caption("ПАПКА DEADLOCK");
-        _deadlock.ForeColor = Theme.Text;
-        _deadlock.Font = Ui.Text;
-        _deadlock.AutoEllipsis = true;
-        _deadlock.TextAlign = ContentAlignment.MiddleLeft;
-        _deadlock.Location = new Point(padding, _top);
-        _deadlock.Size = new Size(_inner - Theme.S(132), Theme.S(28));
-        Controls.Add(_deadlock);
-        var change = Ui.Flat("Изменить…", Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
-        change.Size = new Size(Theme.S(120), Theme.S(28));
-        change.Location = new Point(padding + _inner - change.Width, _top);
-        change.Click += (_, _) =>
-        {
-            if (!_pickDeadlock()) return;
+            if (!pickDeadlock()) return;
             ShowValues();
             Saved();
-        };
-        Controls.Add(change);
-        _top += Theme.S(46);
+        });
+        Add(L.T("ПАПКА DEADLOCK", "DEADLOCK FOLDER"), null, 28, change, _deadlock);
 
-        Caption("КЛАВИША КОНСОЛИ В ИГРЕ");
-        var key = new Picker("Клавиша") { Location = new Point(padding, _top), Width = Theme.S(150) };
+        var key = new Picker(L.T("Клавиша", "Key")) { Width = Theme.S(150) };
         key.SetOptions(ConsoleKeys.Select(k => (k, k)), ConsoleKeys.Contains(settings.ConsoleKey, StringComparer.OrdinalIgnoreCase) ? settings.ConsoleKey.ToUpperInvariant() : "F7");
         key.Changed += () =>
         {
@@ -87,101 +50,133 @@ public sealed class SettingsPage : Control
             settings.Save(nameof(LauncherSettings.ConsoleKey), key.Value);
             Saved();
         };
-        Controls.Add(key);
-        Controls.Add(new Label
-        {
-            Text = "Эту клавишу лаунчер нажимает сам, чтобы зайти на сервер, когда игра уже открыта. В настройках Deadlock на консоль должна быть назначена та же клавиша.",
-            ForeColor = Theme.Muted,
-            Font = Ui.Small,
-            Location = new Point(padding + key.Width + Theme.S(12), _top - Theme.S(3)),
-            Size = new Size(_inner - key.Width - Theme.S(12), Theme.S(40)),
-        });
-        _top += Theme.S(52);
+        Add(L.T("КЛАВИША КОНСОЛИ В ИГРЕ", "IN-GAME CONSOLE KEY"), L.T(
+            "Эту клавишу лаунчер нажимает сам, чтобы зайти на сервер, когда игра уже открыта. В настройках Deadlock на консоль должна быть назначена та же клавиша.",
+            "The launcher presses this key itself to join the server when the game is already open. The same key must be bound to the console in Deadlock settings."), 36, key);
 
-        Caption("ПОВЕДЕНИЕ");
-        Switch("Обновлять статистику матчей при запуске лаунчера", settings.AutoRefreshStats, value =>
-        {
-            settings.AutoRefreshStats = value;
-            settings.Save(nameof(LauncherSettings.AutoRefreshStats), value);
-        });
-        Switch("Проверять обновления лаунчера и Deadworks", settings.CheckUpdates, value =>
-        {
-            settings.CheckUpdates = value;
-            settings.Save(nameof(LauncherSettings.CheckUpdates), value);
-        });
-        Switch("Выключать сервер после выхода из игры", settings.StopServerOnGameExit, value =>
-        {
-            settings.StopServerOnGameExit = value;
-            settings.Save(nameof(LauncherSettings.StopServerOnGameExit), value);
-        });
-        _top += Theme.S(14);
+        Add(L.T("ПОВЕДЕНИЕ", "BEHAVIOUR"), null, 96,
+            Switch(L.T("Обновлять статистику матчей при запуске лаунчера", "Refresh match statistics when the launcher starts"), settings.AutoRefreshStats, value =>
+            {
+                settings.AutoRefreshStats = value;
+                settings.Save(nameof(LauncherSettings.AutoRefreshStats), value);
+            }),
+            Switch(L.T("Проверять обновления лаунчера и Deadworks", "Check for launcher and Deadworks updates"), settings.CheckUpdates, value =>
+            {
+                settings.CheckUpdates = value;
+                settings.Save(nameof(LauncherSettings.CheckUpdates), value);
+            }),
+            Switch(L.T("Выключать сервер после выхода из игры", "Stop the server after you leave the game"), settings.StopServerOnGameExit, value =>
+            {
+                settings.StopServerOnGameExit = value;
+                settings.Save(nameof(LauncherSettings.StopServerOnGameExit), value);
+            }));
 
-        Caption("ФАЙЛЫ");
-        var data = Ui.Flat("Папка с данными", Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
-        data.Size = new Size(Theme.S(150), Theme.S(28));
-        data.Location = new Point(padding, _top);
-        data.Click += (_, _) => OpenFolder(settings.DataDir);
-        Controls.Add(data);
-        var logs = Ui.Flat("Папка с журналами", Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
-        logs.Size = new Size(Theme.S(160), Theme.S(28));
-        logs.Location = new Point(data.Right + Theme.S(8), _top);
-        logs.Click += (_, _) => OpenFolder(settings.LogDir);
-        Controls.Add(logs);
-        Controls.Add(new Label
-        {
-            Text = "Результаты тренировок, кеш матчей и картинки лежат в папке с данными.",
-            ForeColor = Theme.Muted,
-            Font = Ui.Small,
-            AutoSize = true,
-            Location = new Point(logs.Right + Theme.S(12), _top + Theme.S(6)),
-        });
+        Add(L.T("ФАЙЛЫ", "FILES"), L.T("Результаты тренировок, кеш матчей и картинки лежат в папке с данными.", "Training results, the match cache and pictures are in the data folder."), 28,
+            Button(L.T("Папка с данными", "Data folder"), () => OpenFolder(settings.DataDir)),
+            Button(L.T("Папка с журналами", "Log folder"), () => OpenFolder(settings.LogDir)));
 
         ShowValues();
     }
 
     public event Action? Changed;
 
-    void Caption(string text)
+    public event Action? LanguageChanged;
+
+    protected override void Place()
     {
-        Controls.Add(new Label { Text = text, Font = Ui.Caps, ForeColor = Theme.Muted, AutoSize = true, Location = new Point(_padding, _top) });
-        _top += Theme.S(24);
+        _panel.SetBounds(Pad, Top1, Inner + Pad, Height - Top1 - Theme.S(8));
+        var offset = _panel.AutoScrollPosition.Y;
+        var top = Theme.S(4) + offset;
+        var gap = Theme.S(12);
+        foreach (var row in _rows)
+        {
+            row.Caption.Location = new Point(0, top);
+            top += Theme.S(24);
+            var left = 0;
+            if (row.Controls[0] is Toggle)
+            {
+                for (var i = 0; i < row.Controls.Length; i++) row.Controls[i].SetBounds(0, top + Theme.S(32) * i, Math.Min(Inner, Theme.S(560)), Theme.ControlHeight);
+            }
+            else
+            {
+                foreach (var control in row.Controls)
+                {
+                    control.Location = new Point(left, top);
+                    if (control == _deadlock) control.Size = new Size(Inner - left, Theme.ControlHeight);
+                    left = control.Right + (control is FlatButton && control != row.Controls[^1] || control is Picker ? Theme.S(8) : gap);
+                }
+            }
+            if (row.Hint != null)
+            {
+                var width = Inner - left - Theme.S(4);
+                var height = TextRenderer.MeasureText(row.Hint.Text, row.Hint.Font, new Size(width, 0), Ui.Wrap).Height;
+                row.Hint.SetBounds(left + Theme.S(4), top + Math.Max(0, (Theme.ControlHeight - height) / 2), width, height + Theme.S(4));
+            }
+            top += row.Height + Theme.S(18);
+        }
     }
 
-    void Switch(string text, bool value, Action<bool> save)
+    Label? Add(string caption, string? hint, int height, params Control[] controls)
     {
-        var toggle = new Toggle(text) { Location = new Point(_padding, _top), Width = _inner, On = value };
+        var title = new Label { UseMnemonic = false, Text = caption, Font = Ui.Caps, ForeColor = Theme.Muted, AutoSize = true, Margin = Padding.Empty };
+        var note = hint == null ? null : new Label { UseMnemonic = false, Text = hint, Font = Ui.Small, ForeColor = Theme.Muted };
+        _panel.Controls.Add(title);
+        _panel.Controls.AddRange(controls);
+        if (note != null) _panel.Controls.Add(note);
+        _rows.Add(new Row(title, controls, note, Theme.S(height)));
+        return note;
+    }
+
+    static FlatButton Button(string text, Action click)
+    {
+        var button = Ui.Flat(text, Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
+        button.Width = button.FitWidth;
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    Toggle Switch(string text, bool value, Action<bool> save)
+    {
+        var toggle = new Toggle(text) { On = value };
         toggle.Changed += () =>
         {
             save(toggle.On);
             Saved();
         };
-        Controls.Add(toggle);
-        _top += Theme.S(32);
+        return toggle;
+    }
+
+    void ChangeLanguage(string name, string value)
+    {
+        _settings.Save(name, value);
+        L.Use(_settings.AppLanguage, _settings.NamesLanguage);
+        BeginInvoke(() => LanguageChanged?.Invoke());
     }
 
     void ShowValues()
     {
-        _deadlock.Text = _settings.DeadlockFound ? _settings.DeadlockDir : "Не найдена — укажи папку …\\steamapps\\common\\Deadlock";
+        _deadlock.Text = _settings.DeadlockFound ? _settings.DeadlockDir : L.T("Не найдена — укажи папку …\\steamapps\\common\\Deadlock", "Not found — choose the folder …\\steamapps\\common\\Deadlock");
         _deadlock.ForeColor = _settings.DeadlockFound ? Theme.Text : Theme.Error;
         var found = SteamLocator.FindAccountId(_settings.SteamExe);
         _accountHint.Text = _settings.SteamAccountId != 0
-            ? "Номер задан вручную. Очисти поле — лаунчер возьмёт последнего вошедшего в Steam на этом компьютере."
+            ? L.T("Номер задан вручную. Очисти поле — лаунчер возьмёт последнего вошедшего в Steam на этом компьютере.", "Set by hand. Clear the field to use the last account signed in to Steam on this computer.")
             : found != 0
-                ? $"Пусто — берётся последний вошедший в Steam на этом компьютере: {found}. Другой аккаунт — впиши его SteamID64 или номер аккаунта и нажми Enter."
-                : "Аккаунт Steam на этом компьютере не найден. Впиши SteamID64 или номер аккаунта и нажми Enter.";
+                ? L.T($"Пусто — берётся последний вошедший в Steam на этом компьютере: {found}. Другой аккаунт — впиши его SteamID64 или номер и нажми Enter.", $"Empty — the last account signed in to Steam on this computer is used: {found}. For another one enter its SteamID64 or number and press Enter.")
+                : L.T("Аккаунт Steam на этом компьютере не найден. Впиши SteamID64 или номер аккаунта и нажми Enter.", "No Steam account found on this computer. Enter a SteamID64 or an account number and press Enter.");
+        if (Width > 0) Place();
     }
 
     void SaveAccount()
     {
-        var text = _account.Text.Trim();
+        var text = _account.Value.Trim();
         var value = 0L;
         if (text.Length > 0 && (!long.TryParse(text, out value) || value <= 0))
         {
-            _account.Text = _settings.SteamAccountId == 0 ? "" : _settings.SteamAccountId.ToString();
+            _account.Value = _settings.SteamAccountId == 0 ? "" : _settings.SteamAccountId.ToString();
             return;
         }
         if (value > SteamIdBase) value -= SteamIdBase;
-        _account.Text = value == 0 ? "" : value.ToString();
+        _account.Value = value == 0 ? "" : value.ToString();
         if (value == _settings.SteamAccountId) return;
         _settings.SteamAccountId = value;
         _settings.Save(nameof(LauncherSettings.SteamAccountId), value);
@@ -191,7 +186,7 @@ public sealed class SettingsPage : Control
 
     void Saved()
     {
-        _saved.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}";
+        Subtitle(L.T("Сохранено в", "Saved at") + $" {DateTime.Now:HH:mm:ss}", Theme.AccentHover);
         Changed?.Invoke();
     }
 

@@ -2,20 +2,12 @@ using System.Drawing.Drawing2D;
 
 namespace DeadlockTrainer.Launcher;
 
-public sealed class SurvivalForm : Form
+public sealed class SurvivalForm : FrameForm
 {
-    SurvivalForm(LauncherSettings settings, SurvivalContent content)
+    SurvivalForm(LauncherSettings settings, SurvivalContent content) : base(false)
     {
-        Text = "Deadlock Trainer";
-        if (Ui.AppIcon != null) Icon = Ui.AppIcon;
-        BackColor = Theme.Back;
-        ForeColor = Theme.Text;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
         KeyDown += (_, e) =>
         {
@@ -26,20 +18,21 @@ public sealed class SurvivalForm : Form
         view.Height = view.Arrange(null);
         var limit = Theme.S(680);
         var scroll = view.Height > limit;
-        var panel = new Panel { Dock = DockStyle.Fill, AutoScroll = scroll, BackColor = Theme.Back };
+        var client = new Size(view.Width + (scroll ? SystemInformation.VerticalScrollBarWidth : 0), Theme.BarHeight + Math.Min(view.Height, limit));
+        var panel = new Panel { Bounds = new Rectangle(0, Theme.BarHeight, client.Width, client.Height - Theme.BarHeight), AutoScroll = scroll, BackColor = Theme.Back };
         Ui.DarkScroll(panel);
         panel.Controls.Add(view);
         Controls.Add(panel);
-        ClientSize = new Size(view.Width + (scroll ? SystemInformation.VerticalScrollBarWidth : 0), Math.Min(view.Height, limit));
+        Size = OuterSize(client);
     }
 
     public static SurvivalForm Overall(LauncherSettings settings, StatsReport report)
     {
         return new SurvivalForm(settings, new SurvivalContent
         {
-            Title = "От чего умираю",
-            Subtitle = $"Последние {Ui.Matches(report.Matches)} · смертельный урон за весь матч",
-            KillsCaption = "ЧТО УБИВАЕТ",
+            Title = L.T("От чего умираю", "What kills me"),
+            Subtitle = L.T($"Последние {Ui.Matches(report.Matches)} · смертельный урон за весь матч", $"Last {Ui.Matches(report.Matches)} · lethal damage over the whole match"),
+            KillsCaption = L.T("ЧТО УБИВАЕТ", "WHAT KILLS YOU"),
             Kinds = report.DeathKinds,
             Causes = report.DeathCauses,
             Items = report.DeathItems,
@@ -53,7 +46,7 @@ public sealed class SurvivalForm : Form
         {
             Title = advice.Title,
             Subtitle = string.Join(" ", advice.Reasons),
-            KillsCaption = $"ЧТО УБИВАЕТ ДО {time}",
+            KillsCaption = L.T($"ЧТО УБИВАЕТ ДО {time}", $"WHAT KILLS YOU BEFORE {time}"),
             Kinds = advice.Kinds,
             Causes = advice.Causes,
             Items = advice.Items,
@@ -73,8 +66,6 @@ sealed class SurvivalContent
 
 sealed class SurvivalView : Control
 {
-    const string NoItems = "Предметы появятся после кнопки «Обновить» в разделе «Статистика».";
-
     readonly LauncherSettings _settings;
     readonly SurvivalContent _content;
 
@@ -99,21 +90,21 @@ sealed class SurvivalView : Control
     {
         var pad = Theme.S(24);
         var inner = Width - pad * 2;
-        var y = Theme.S(18);
+        var y = Theme.S(2);
 
         y += Blocks.Text(g, _content.Title, Ui.Title, Theme.Text, pad - Theme.S(2), y, inner);
         if (_content.Subtitle.Length > 0) y += Blocks.Text(g, _content.Subtitle, Ui.Text, Theme.Muted, pad, y + Theme.S(2), inner) + Theme.S(2);
         y += Theme.S(16);
 
         y += Blocks.Text(g, _content.KillsCaption, Ui.Caps, Theme.Muted, pad, y, inner) + Theme.S(8);
-        if (_content.Kinds.Count == 0) y += Blocks.Text(g, "Смертей в этих данных нет.", Ui.Text, Theme.Muted, pad, y, inner);
+        if (_content.Kinds.Count == 0) y += Blocks.Text(g, L.T("Смертей в этих данных нет.", "No deaths in this data."), Ui.Text, Theme.Muted, pad, y, inner);
         else y += Blocks.Kinds(g, _content.Kinds, _content.Causes, pad, y, inner);
 
         y += Theme.S(20);
-        y += Blocks.Text(g, "ЧТО ПОКУПАТЬ", Ui.Caps, Theme.Muted, pad, y, inner) + Theme.S(4);
+        y += Blocks.Text(g, L.T("ЧТО ПОКУПАТЬ", "WHAT TO BUY"), Ui.Caps, Theme.Muted, pad, y, inner) + Theme.S(4);
         if (_content.Items.Count == 0)
         {
-            y += Blocks.Text(g, _content.Kinds.Count == 0 ? "Подсказать нечего." : NoItems, Ui.Text, Theme.Muted, pad, y + Theme.S(4), inner);
+            y += Blocks.Text(g, _content.Kinds.Count == 0 ? L.T("Подсказать нечего.", "Nothing to suggest.") : L.T("Предметы появятся после кнопки «Обновить» в разделе «Статистика».", "Items will appear after you press Refresh in Statistics."), Ui.Text, Theme.Muted, pad, y + Theme.S(4), inner);
             return y + Theme.S(24);
         }
 

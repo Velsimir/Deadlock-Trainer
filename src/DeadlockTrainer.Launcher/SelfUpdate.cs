@@ -32,14 +32,14 @@ public static class SelfUpdate
 
     public static async Task ApplyAsync(ReleaseInfo release, Action<string> report, CancellationToken cancel)
     {
-        var asset = release.Zip(AssetPrefix) ?? throw new InvalidOperationException($"В релизе {release.Tag} нет архива лаунчера.");
+        var asset = release.Zip(AssetPrefix) ?? throw new InvalidOperationException(L.T($"В релизе {release.Tag} нет архива лаунчера.", $"Release {release.Tag} has no launcher archive."));
         var archive = Path.Combine(Path.GetTempPath(), $"deadlocktrainer-{Guid.NewGuid():N}.zip");
         var staging = Path.Combine(Root, StagingName);
         try
         {
-            report($"Скачиваю обновление {release.Tag}…");
+            report(L.T($"Скачиваю обновление {release.Tag}…", $"Downloading update {release.Tag}…"));
             await GitHubReleases.DownloadAsync(asset, archive, cancel);
-            report($"Устанавливаю обновление {release.Tag}…");
+            report(L.T($"Устанавливаю обновление {release.Tag}…", $"Installing update {release.Tag}…"));
             await Task.Run(() => Replace(archive, staging), cancel);
         }
         finally
@@ -89,7 +89,7 @@ public static class SelfUpdate
             var folders = Directory.GetDirectories(staging);
             if (folders.Length == 1 && Directory.GetFiles(staging).Length == 0) source = folders[0];
         }
-        if (!File.Exists(Path.Combine(source, ExeName))) throw new InvalidOperationException("В архиве обновления нет лаунчера — обновление отменено.");
+        if (!File.Exists(Path.Combine(source, ExeName))) throw new InvalidOperationException(L.T("В архиве обновления нет лаунчера — обновление отменено.", "The update archive has no launcher — update cancelled."));
 
         foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
         {

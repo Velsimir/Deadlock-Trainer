@@ -24,7 +24,7 @@ public enum LaunchResult
 public sealed class TrainerSession
 {
     const string ServerProcessName = "deadworks";
-    const string GameProcessName = "deadlock";
+    public const string GameProcessName = "deadlock";
     const int StateFreshSeconds = 5;
 
     readonly LauncherSettings _settings;
@@ -40,12 +40,6 @@ public sealed class TrainerSession
     public event Action? GameInfoPatched;
 
     public string Location { get; set; } = "";
-
-    public string Target { get; set; } = "";
-
-    public string Move { get; set; } = "";
-
-    public string[] Options { get; set; } = Array.Empty<string>();
 
     public bool ServerRunning => OurServers().Count > 0;
 
@@ -73,7 +67,7 @@ public sealed class TrainerSession
 
     public async Task<LaunchResult> StartAsync(TrainingMode mode, bool allowGameWithoutPanels, Action<string> report, CancellationToken cancel)
     {
-        if (!File.Exists(_settings.ServerExe)) throw new InvalidOperationException("Не найден сервер Deadworks: " + _settings.ServerExe);
+        if (!File.Exists(_settings.ServerExe)) throw new InvalidOperationException(L.T("Не найден сервер Deadworks: ", "Deadworks server not found: ") + _settings.ServerExe);
 
         EnsureGameFiles(report);
         if (!allowGameWithoutPanels && GameStartedBeforePatch()) return LaunchResult.GameWithoutPanels;
@@ -97,12 +91,12 @@ public sealed class TrainerSession
         var warmupLeft = _serverStartedUtc.AddSeconds(_settings.ServerWarmupSeconds) - DateTime.UtcNow;
         while (warmupLeft > TimeSpan.Zero)
         {
-            report($"Сервер загружает карту… ({(int)warmupLeft.TotalSeconds + 1} с)");
+            report(L.T($"Сервер загружает карту… ({(int)warmupLeft.TotalSeconds + 1} с)", $"The server is loading the map… ({(int)warmupLeft.TotalSeconds + 1} s)"));
             await Task.Delay(1000, cancel);
             warmupLeft = _serverStartedUtc.AddSeconds(_settings.ServerWarmupSeconds) - DateTime.UtcNow;
         }
 
-        report("Открываю консоль игры и ввожу команду входа. Пару секунд не трогай клавиатуру и мышь…");
+        report(L.T("Открываю консоль игры и ввожу команду входа. Пару секунд не трогай клавиатуру и мышь…", "Opening the game console and typing the connect command. Leave the keyboard and mouse alone for a couple of seconds…"));
         var game = Process.GetProcessesByName(GameProcessName).FirstOrDefault();
         var key = Enum.TryParse<Keys>(_settings.ConsoleKey, ignoreCase: true, out var parsed) ? parsed : Keys.F7;
         var sent = game != null && await GameConsole.RunCommandAsync(game, _settings.ConnectCommand, key, cancel);
@@ -112,7 +106,7 @@ public sealed class TrainerSession
         while (DateTime.UtcNow < deadline)
         {
             if (PlayerOnServer) return LaunchResult.JoinedThroughConsole;
-            report($"Команда введена, жду входа на сервер… ({(int)(deadline - DateTime.UtcNow).TotalSeconds} с)");
+            report(L.T($"Команда введена, жду входа на сервер… ({(int)(deadline - DateTime.UtcNow).TotalSeconds} с)", $"Command sent, waiting to join the server… ({(int)(deadline - DateTime.UtcNow).TotalSeconds} s)"));
             await Task.Delay(1000, cancel);
         }
 
@@ -123,7 +117,7 @@ public sealed class TrainerSession
     {
         EnsureGameFiles(report);
         WriteRequest(mode);
-        report("Закрываю Deadlock…");
+        report(L.T("Закрываю Deadlock…", "Closing Deadlock…"));
         _gameSeen = false;
         foreach (var process in Process.GetProcessesByName(GameProcessName))
         {
@@ -209,7 +203,7 @@ public sealed class TrainerSession
         if (!_settings.PatchGameInfo) return;
         if (!GameInfoPatcher.EnsurePatched(_settings.DeadlockDir)) return;
         GameInfoPatched?.Invoke();
-        report("В gameinfo.gi добавлен блок Deadworks для панелей.");
+        report(L.T("В gameinfo.gi добавлен блок Deadworks для панелей.", "Added the Deadworks panel block to gameinfo.gi."));
     }
 
     bool GameStartedBeforePatch()
@@ -233,7 +227,7 @@ public sealed class TrainerSession
     {
         if (!ServerRunning)
         {
-            report("Запускаю сервер…");
+            report(L.T("Запускаю сервер…", "Starting the server…"));
             _serverStartedUtc = DateTime.UtcNow;
             Process.Start(new ProcessStartInfo(_settings.ServerExe)
             {
@@ -247,9 +241,9 @@ public sealed class TrainerSession
         var deadline = DateTime.UtcNow.AddSeconds(_settings.ServerTimeoutSeconds);
         while (!ServerListening)
         {
-            if (!ServerRunning) throw new InvalidOperationException("Сервер закрылся во время запуска. После патча игры нужен новый Deadworks — проверь ссылку обновления внизу окна.");
-            if (DateTime.UtcNow > deadline) throw new TimeoutException("Сервер не поднялся за отведённое время.");
-            report($"Сервер загружает карту… (ещё до {(int)(deadline - DateTime.UtcNow).TotalSeconds} с)");
+            if (!ServerRunning) throw new InvalidOperationException(L.T("Сервер закрылся во время запуска. После патча игры нужен новый Deadworks — проверь ссылку обновления внизу окна.", "The server closed while starting. After a game patch you need a new Deadworks — check the update link at the bottom of the window."));
+            if (DateTime.UtcNow > deadline) throw new TimeoutException(L.T("Сервер не поднялся за отведённое время.", "The server did not start in time."));
+            report(L.T($"Сервер загружает карту… (ещё до {(int)(deadline - DateTime.UtcNow).TotalSeconds} с)", $"The server is loading the map… (up to {(int)(deadline - DateTime.UtcNow).TotalSeconds} s more)"));
             await Task.Delay(1000, cancel);
         }
         _serverSeen = true;
@@ -257,9 +251,9 @@ public sealed class TrainerSession
 
     async Task StartGameAsync(Action<string> report, CancellationToken cancel)
     {
-        if (!File.Exists(_settings.SteamExe)) throw new InvalidOperationException("Не найден Steam: " + _settings.SteamExe);
+        if (!File.Exists(_settings.SteamExe)) throw new InvalidOperationException(L.T("Не найден Steam: ", "Steam not found: ") + _settings.SteamExe);
 
-        report("Запускаю Deadlock…");
+        report(L.T("Запускаю Deadlock…", "Starting Deadlock…"));
         Process.Start(new ProcessStartInfo(_settings.SteamExe)
         {
             Arguments = $"-applaunch {_settings.SteamAppId} +connect 127.0.0.1:{_settings.Port}",
@@ -269,8 +263,8 @@ public sealed class TrainerSession
         var deadline = DateTime.UtcNow.AddSeconds(_settings.GameTimeoutSeconds);
         while (!GameRunning)
         {
-            if (DateTime.UtcNow > deadline) throw new TimeoutException("Deadlock не запустился. Проверь, что Steam открыт.");
-            report("Жду запуска Deadlock…");
+            if (DateTime.UtcNow > deadline) throw new TimeoutException(L.T("Deadlock не запустился. Проверь, что Steam открыт.", "Deadlock did not start. Check that Steam is running."));
+            report(L.T("Жду запуска Deadlock…", "Waiting for Deadlock to start…"));
             await Task.Delay(1000, cancel);
         }
         _gameSeen = true;
@@ -302,7 +296,7 @@ public sealed class TrainerSession
     void WriteRequest(TrainingMode mode)
     {
         Directory.CreateDirectory(_settings.DataDir);
-        var json = JsonSerializer.Serialize(new { mode = mode.Key, location = Location, target = Target, move = Move, options = Options, time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") });
+        var json = JsonSerializer.Serialize(new { mode = mode.Key, location = Location, language = L.Key, names = L.NamesKey, menuKey = _settings.MenuKey, time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") });
         File.WriteAllText(Path.Combine(_settings.DataDir, "launch.json"), json);
     }
 }

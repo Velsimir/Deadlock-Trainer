@@ -80,7 +80,7 @@ public abstract class TimedDrill : DrillBase
 
     public override void Start()
     {
-        var pawn = Player.GetHeroPawn() ?? throw new CommandException("Нет героя: сначала зайди в игру");
+        var pawn = Player.GetHeroPawn() ?? throw new CommandException(L.T("Нет героя: сначала зайди в игру", "No hero: join the game first"));
         PlayerSlot = Player.Slot;
         PlayerIndex = pawn.EntityIndex;
         PlayerTeam = pawn.TeamNum;
@@ -94,7 +94,7 @@ public abstract class TimedDrill : DrillBase
         _chat = !Ui.HasPanels(PlayerSlot);
         _hudToken = Ui.ShowHud(PlayerSlot);
         Ui.SetHud(PlayerSlot, "timer", FormatTime(DurationSeconds * 1000L));
-        Ui.SetHud(PlayerSlot, "stats", Setup.Text);
+        Ui.SetHud(PlayerSlot, "stats", L.Stored(Setup.Text));
         IsRunning = true;
         UpdateCountdown(now);
         Log.Line($"{Name}: start setup=[{Setup.Keys}] player#{PlayerIndex} team={PlayerTeam} standIn={StandIn} duration={DurationSeconds} panels={!_chat}");

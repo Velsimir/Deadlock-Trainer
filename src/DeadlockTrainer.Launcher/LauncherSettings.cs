@@ -32,10 +32,12 @@ public sealed class LauncherSettings
     public string ReleaseApi { get; set; } = "https://api.github.com";
     public long SteamAccountId { get; set; }
     public bool AutoRefreshStats { get; set; } = true;
-    public string AimLocation { get; set; } = "mid";
-    public string AimTarget { get; set; } = "haze";
-    public string AimMove { get; set; } = "medium";
-    public Dictionary<string, string> DrillOptions { get; set; } = new();
+    public string AppLanguage { get; set; } = L.RussianKey;
+    public string NamesLanguage { get; set; } = L.RussianNames;
+    public string MenuKey { get; set; } = "M";
+    public int WindowWidth { get; set; }
+    public int WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
 
     bool _dataFixed;
     bool _logFixed;
@@ -72,6 +74,7 @@ public sealed class LauncherSettings
         if (settings.DeadlockDir.Length == 0) settings.DeadlockDir = SteamLocator.FindDeadlock(settings.SteamExe) ?? "";
         if (settings.UpdateRepo.Length == 0) settings.UpdateRepo = BuiltInUpdateRepo();
         settings.ResolveFolders();
+        L.Use(settings.AppLanguage, settings.NamesLanguage);
         return settings;
     }
 
@@ -85,20 +88,6 @@ public sealed class LauncherSettings
     public void Save(string name, string value)
     {
         SaveValue(name, value);
-    }
-
-    public string Option(TrainingMode mode, ModeOption option)
-    {
-        var saved = DrillOptions.TryGetValue(mode.Key + "." + option.Key, out var value) ? value : "";
-        return option.Choices.Any(c => c.Value == saved) ? saved : option.Choices[0].Value;
-    }
-
-    public void SaveOption(TrainingMode mode, ModeOption option, string value)
-    {
-        DrillOptions[mode.Key + "." + option.Key] = value;
-        var node = new JsonObject();
-        foreach (var (key, text) in DrillOptions) node[key] = text;
-        SaveValue(nameof(DrillOptions), node);
     }
 
     public void Save(string name, bool value)

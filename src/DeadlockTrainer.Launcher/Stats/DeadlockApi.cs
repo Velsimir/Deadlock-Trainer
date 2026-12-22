@@ -5,7 +5,7 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class RateLimitException : Exception
 {
-    public RateLimitException() : base("deadlock-api.com ограничил число запросов, попробуй позже.")
+    public RateLimitException() : base(L.T("deadlock-api.com ограничил число запросов, попробуй позже.", "deadlock-api.com is limiting requests, try again later."))
     {
     }
 }

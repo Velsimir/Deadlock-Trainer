@@ -1,33 +1,26 @@
 namespace DeadlockTrainer.Launcher;
 
-public sealed record ModeOption(string Key, string Caption, (string Text, string Value)[] Choices, int Width);
-
-public sealed record TrainingMode(string Key, string Title, string Description, bool Available, string? Link = null, string? Badge = null, ModeOption[]? Options = null, string ScoreTitle = "Счёт")
+public sealed record TrainingMode(string Key, string TitleRu, string TitleEn, string DescriptionRu, string DescriptionEn, string ScoreRu = "Счёт", string ScoreEn = "Score", string? Link = null)
 {
-    static readonly (string Text, string Value)[] Levels = [("лёгкий", "easy"), ("средний", "medium"), ("сложный", "hard")];
+    public const string AimKey = "aim";
+    public const string LaneKey = "lane";
 
     public static readonly TrainingMode[] All =
     {
-        new("aim", "Аим", "Стрельба по движущемуся боту.", true),
-        new("lane", "Денаи и добивание", "Добивание, сферы душ, денаи.", true, Options:
-        [
-            new("lane", "Линия", [("жёлтая", "yellow"), ("синяя", "blue"), ("зелёная", "green")], 124),
-            new("level", "Бот", Levels, 124),
-            new("fight", "По тебе", [("не стреляет", "off"), ("стреляет", "on")], 150),
-        ]),
-        new("parry", "Парри и ближний бой", "Парирование ударов и способностей.", true, Options:
-        [
-            new("mode", "Режим", [("удар бота", "heavy"), ("невидимый бот", "sound"), ("бей и уводи", "feint"), ("контрчары", "spell")], 180),
-            new("level", "Бот", Levels, 124),
-        ]),
-        new("combo", "Комбо способностей", "Связки способностей: урон и время.", true, Options:
-        [
-            new("target", "Цель", [("Абрамс", "abrams"), ("Венатор", "venator"), ("Хейз", "haze")], 124),
-            new("move", "Бот", [("стоит", "stand"), ("ходит", "walk")], 110),
-            new("power", "Сила", [("1 уровень", "base"), ("всё улучшено", "max")], 150),
-        ], ScoreTitle: "Лучший урон"),
-        new("movement", "Мувмент", "Паркурные карты для мувмента — в приложении Hyperline.", false, "https://hyperline.gg/movement", "Открыть сайт"),
+        new(AimKey, "Аим", "Aim", "Стрельба по движущемуся боту: меткость, попадания в голову, время в зоне.", "Shooting a moving bot: accuracy, headshots, time in the zone."),
+        new(LaneKey, "Денаи и добивание", "Last hits & denies", "Добивание крипов, сферы душ и денаи против бота на линии.", "Last hits, soul orbs and denies against a bot on the lane."),
+        new("parry", "Парри и ближний бой", "Parry & melee", "Парирование ударов и способностей, бот-невидимка, увод удара.", "Parrying hits and abilities, an invisible bot, steering your melee away."),
+        new("combo", "Комбо способностей", "Ability combo", "Связки способностей: урон и время.", "Ability chains: damage and time.", "Лучший урон", "Best damage"),
+        new("movement", "Мувмент", "Movement", "Паркурные карты для мувмента — в приложении Hyperline.", "Parkour maps for movement — in the Hyperline app.", Link: "https://hyperline.gg/movement"),
     };
+
+    public string Title => L.T(TitleRu, TitleEn);
+
+    public string Description => L.T(DescriptionRu, DescriptionEn);
+
+    public string ScoreTitle => L.T(ScoreRu, ScoreEn);
+
+    public bool Available => Link == null;
 
     public static TrainingMode? Find(string key)
     {

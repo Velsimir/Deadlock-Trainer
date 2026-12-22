@@ -13,8 +13,7 @@ public sealed class CatalogSource
 
 public sealed class Catalog
 {
-    const string FileName = "catalog.json";
-    const int CurrentVersion = 3;
+    const int CurrentVersion = 4;
     const string CritSuffix = "_crit";
     const string PermanentSection = "innate";
     const string ShopType = "upgrade";
@@ -31,19 +30,20 @@ public sealed class Catalog
     public Dictionary<int, string> Heroes { get; set; } = new();
     public Dictionary<int, string> HeroImages { get; set; } = new();
     public Dictionary<long, DefenseItem> Shop { get; set; } = new();
+    public Dictionary<string, List<string>> Components { get; set; } = new();
     public Dictionary<string, CatalogSource> Sources { get; set; } = new();
     public Dictionary<string, List<DefenseItem>> Defense { get; set; } = new();
 
     public static async Task<Catalog> LoadAsync(DeadlockApi api, StatsRules rules, string dataDir, CancellationToken cancel)
     {
-        var path = Path.Combine(dataDir, FileName);
+        var path = PathOf(dataDir);
         var cached = Read(path);
         if (cached != null && cached.Version == CurrentVersion && cached.Signature == rules.Signature && DateTime.UtcNow - cached.FetchedUtc < TimeSpan.FromDays(rules.CatalogDays)) return cached;
 
         try
         {
             var fresh = new Catalog { FetchedUtc = DateTime.UtcNow, Signature = rules.Signature };
-            using (var heroes = await api.HeroesAsync(rules.Language, cancel))
+            using (var heroes = await api.HeroesAsync(L.NamesKey, cancel))
                 if (heroes != null && heroes.RootElement.ValueKind == JsonValueKind.Array)
                     foreach (var hero in heroes.RootElement.EnumerateArray())
                     {
@@ -52,7 +52,7 @@ public sealed class Catalog
                         if (hero.TryGetProperty("images", out var images) && Json.Text(images, HeroPicture) is { } url && url.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) fresh.HeroImages[id] = url;
                     }
 
-            using (var items = await api.ItemsAsync(rules.Language, cancel))
+            using (var items = await api.ItemsAsync(L.NamesKey, cancel))
                 if (items != null && items.RootElement.ValueKind == JsonValueKind.Array)
                     foreach (var item in items.RootElement.EnumerateArray())
                         fresh.Add(item, rules);
@@ -73,7 +73,7 @@ public sealed class Catalog
     public string Hero(int id)
     {
         if (id == 0) return "";
-        return Heroes.TryGetValue(id, out var name) && name.Length > 0 ? name : $"герой {id}";
+        return Heroes.TryGetValue(id, out var name) && name.Length > 0 ? name : L.T($"герой {id}", $"hero {id}");
     }
 
     public string SourceName(string source)
@@ -81,9 +81,9 @@ public sealed class Catalog
         if (Find(source) is { } known) return known.Name;
         return source switch
         {
-            "Bullet" => "Пули",
-            "Melee" => "Ближний бой",
-            "Ability" or "UnknownAbility" or "ability_unknown" => "Способности без названия",
+            "Bullet" => L.T("Пули", "Bullets"),
+            "Melee" => L.T("Ближний бой", "Melee"),
+            "Ability" or "UnknownAbility" or "ability_unknown" => L.T("Способности без названия", "Unnamed abilities"),
             _ => source,
         };
     }
@@ -101,6 +101,16 @@ public sealed class Catalog
             return classes.Select(c => Defense.Values.SelectMany(l => l).FirstOrDefault(i => i.Class == c) ?? new DefenseItem { Class = c, Name = Sources.TryGetValue(c, out var s) ? s.Name : c, Cost = Sources.TryGetValue(c, out var t) ? t.Cost : 0 }).ToList();
         if (!Defense.TryGetValue(kind, out var list)) return [];
         return list.Where(i => i.Cost <= rules.DefenseMaxCost).GroupBy(i => i.Cost).Select(g => g.MaxBy(i => i.Value)!).OrderBy(i => i.Cost).Take(rules.DefenseItems).ToList();
+    }
+
+    public HashSet<string> Contains(string className)
+    {
+        var result = new HashSet<string>();
+        var queue = new Queue<string>([className]);
+        while (queue.TryDequeue(out var next))
+            if (result.Add(next) && Components.TryGetValue(next, out var parts))
+                foreach (var part in parts) queue.Enqueue(part);
+        return result;
     }
 
     public bool Named(string source)
@@ -124,6 +134,7 @@ public sealed class Catalog
 
         var shopable = item.TryGetProperty("shopable", out var flag) && flag.ValueKind == JsonValueKind.True;
         if (!shopable || cost <= 0 || !item.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object) return;
+        if (Json.Items(item, "component_items").Select(c => c.GetString() ?? "").Where(c => c.Length > 0).ToList() is { Count: > 0 } parts) Components[className] = parts;
         if (Json.Text(item, "type") == ShopType)
             Shop[Json.Long(item, "id")] = new DefenseItem { Class = className, Name = name, Cost = cost, Image = Picture(item), Stats = Stats(properties), Description = Describe(item) };
         foreach (var (kind, keys) in rules.DefenseProperties)
@@ -153,7 +164,7 @@ public sealed class Catalog
             if (label.Length == 0 || !LeadingNumber.IsMatch(raw) || Value(properties, property.Name) == 0) continue;
             var prefix = Json.Text(property.Value, "prefix");
             var sign = prefix.Contains("sign", StringComparison.Ordinal) ? raw.StartsWith('-') ? "" : "+" : prefix;
-            parts.Add($"{sign}{raw}{Json.Text(property.Value, "postfix").TrimEnd()} {char.ToLowerInvariant(label[0])}{label[1..]}");
+            parts.Add($"{sign}{raw}{Json.Text(property.Value, "postfix").TrimEnd()} {(L.NamesInEnglish ? label : char.ToLowerInvariant(label[0]) + label[1..])}");
         }
         return string.Join(" · ", parts);
     }
@@ -176,7 +187,12 @@ public sealed class Catalog
 
     public static Catalog? ReadCached(string dataDir)
     {
-        return Read(Path.Combine(dataDir, FileName)) is { Version: CurrentVersion } cached ? cached : null;
+        return Read(PathOf(dataDir)) is { Version: CurrentVersion } cached ? cached : null;
+    }
+
+    static string PathOf(string dataDir)
+    {
+        return Path.Combine(dataDir, L.NamesInEnglish ? "catalog-english.json" : "catalog.json");
     }
 
     static Catalog? Read(string path)

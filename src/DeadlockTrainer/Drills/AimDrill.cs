@@ -108,7 +108,7 @@ public sealed class AimDrill : DrillBase
 
     public override void Start()
     {
-        var pawn = _player.GetHeroPawn() ?? throw new CommandException("Нет героя: сначала зайди в игру");
+        var pawn = _player.GetHeroPawn() ?? throw new CommandException(L.T("Нет героя: сначала зайди в игру", "No hero: join the game first"));
         _playerSlot = _player.Slot;
         _standIn = _player.IsBot;
         _playerIndex = pawn.EntityIndex;
@@ -126,7 +126,7 @@ public sealed class AimDrill : DrillBase
         Bots.SetAiEnabled(false);
         var team = pawn.TeamNum == 2 ? 3 : 2;
         var bot = Bots.Add(_target.Hero, team, spawn, BotDifficulty.Hard, assignLane: false)
-                  ?? throw new CommandException($"Не удалось создать бота: {_target.Name}");
+                  ?? throw new CommandException(L.T("Не удалось создать бота: ", "Could not create the bot: ") + L.Stored(_target.Name));
 
         _bot = bot;
         _botIndex = bot.EntityIndex;
@@ -139,7 +139,7 @@ public sealed class AimDrill : DrillBase
         _chatCountdown = !_ui.HasPanels(_playerSlot);
         _hudToken = _ui.ShowHud(_playerSlot);
         _ui.SetHud(_playerSlot, "timer", FormatTime(_aim.DurationSeconds * 1000L));
-        _ui.SetHud(_playerSlot, "stats", $"{_location.Name} | {_target.Name} | {_move.Name}");
+        _ui.SetHud(_playerSlot, "stats", $"{L.Stored(_location.Name)} | {L.Stored(_target.Name)} | {L.Stored(_move.Name)}");
         IsRunning = true;
         _lastFrameMs = now;
 
@@ -223,8 +223,8 @@ public sealed class AimDrill : DrillBase
                 _lastInZoneMs = now;
                 if (_phase == Phase.Running) _zoneMs += frameMs;
             }
-            _ui.SetHud(_playerSlot, "zone_in", _zone.Inside ? "В ЗОНЕ" : "");
-            _ui.SetHud(_playerSlot, "zone_out", _zone.Inside ? "" : "ВНЕ ЗОНЫ — стрельба не засчитывается");
+            _ui.SetHud(_playerSlot, "zone_in", _zone.Inside ? L.T("В ЗОНЕ", "IN THE ZONE") : "");
+            _ui.SetHud(_playerSlot, "zone_out", _zone.Inside ? "" : L.T("ВНЕ ЗОНЫ — стрельба не засчитывается", "OUT OF THE ZONE — shots do not count"));
         }
 
         if (_phase == Phase.Countdown)
@@ -364,7 +364,7 @@ public sealed class AimDrill : DrillBase
 
     string StatsLine(float accuracy)
     {
-        return $"Выстрелы {_shots} | попадания {_hitShots} ({accuracy:F0}%) | в голову {_headshots}";
+        return L.T($"Выстрелы {_shots} | попадания {_hitShots} ({accuracy:F0}%) | в голову {_headshots}", $"Shots {_shots} | hits {_hitShots} ({accuracy:F0}%) | headshots {_headshots}");
     }
 
     static string FormatTime(long ms)

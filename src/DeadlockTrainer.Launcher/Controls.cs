@@ -1,43 +1,249 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 
 namespace DeadlockTrainer.Launcher;
 
-public sealed class Picker : Control
+public abstract class Painted : Control
 {
-    sealed class MenuColors : ProfessionalColorTable
+    protected Painted()
     {
-        public override Color MenuItemSelected => Theme.CardHover;
-        public override Color MenuItemSelectedGradientBegin => Theme.CardHover;
-        public override Color MenuItemSelectedGradientEnd => Theme.CardHover;
-        public override Color MenuItemBorder => Theme.CardHover;
-        public override Color MenuBorder => Theme.Border;
-        public override Color ToolStripDropDownBackground => Theme.Card;
-        public override Color ImageMarginGradientBegin => Theme.Card;
-        public override Color ImageMarginGradientMiddle => Theme.Card;
-        public override Color ImageMarginGradientEnd => Theme.Card;
-    }
-
-    readonly string _caption;
-    readonly ContextMenuStrip _menu = new() { ShowImageMargin = false, ShowCheckMargin = false, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Ui.Text, Renderer = new ToolStripProfessionalRenderer(new MenuColors()) };
-    List<(string Text, string Value)> _options = new();
-    string _value = "";
-    bool _hover;
-
-    public Picker(string caption)
-    {
-        _caption = caption;
-        Height = Theme.S(26);
-        Cursor = Cursors.Hand;
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
     }
 
+    protected static Graphics Prepare(PaintEventArgs e, Color back)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        g.Clear(back);
+        return g;
+    }
+}
+
+public sealed class FlatButton : Painted
+{
+    readonly Color _fill;
+    readonly Color _hoverFill;
+    readonly Fade _hover;
+    readonly Fade _press;
+
+    public FlatButton(string text, Color fill, Color hoverFill, Color fore, Font font)
+    {
+        _fill = fill;
+        _hoverFill = hoverFill;
+        Text = text;
+        ForeColor = fore;
+        Font = font;
+        Cursor = Cursors.Hand;
+        Height = Theme.ControlHeight;
+        SetStyle(ControlStyles.Selectable | ControlStyles.StandardClick, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false);
+        _hover = Fade.Hover(this);
+        _press = new Fade(this);
+    }
+
+    public int FitWidth => TextRenderer.MeasureText(Text, Font, Size.Empty, Ui.Raw).Width + Theme.S(28);
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) _press.To(true);
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        _press.To(false);
+        base.OnMouseUp(e);
+    }
+
+    protected override bool IsInputKey(Keys keyData)
+    {
+        return keyData == Keys.Enter || base.IsInputKey(keyData);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Space or Keys.Enter)
+        {
+            e.Handled = true;
+            OnClick(EventArgs.Empty);
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnEnabledChanged(e);
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnTextChanged(e);
+    }
+
+    protected override void OnGotFocus(EventArgs e)
+    {
+        Invalidate();
+        base.OnGotFocus(e);
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        Invalidate();
+        base.OnLostFocus(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, BackColor);
+        var fill = Motion.Mix(_hover.Mix(_fill, _hoverFill), _fill, _press.Value);
+        if (!Enabled) fill = Motion.Mix(BackColor, _fill, 0.45f);
+        var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+        Ui.Card(g, bounds, fill);
+        if (Focused && ShowFocusCues)
+        {
+            using var pen = new Pen(Theme.Gold);
+            using var path = Ui.Round(bounds, Theme.Radius);
+            g.DrawPath(pen, path);
+        }
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), Enabled ? ForeColor : Theme.Muted, Ui.Plain | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
+public sealed class TextLink : Painted
+{
+    readonly Color _color;
+    readonly Fade _hover;
+    bool _shown;
+
+    public TextLink(Color color, Action click)
+    {
+        _color = color;
+        Font = Ui.Small;
+        Cursor = Cursors.Hand;
+        _hover = Fade.Hover(this);
+        Click += (_, _) => click();
+        Visible = false;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Shown
+    {
+        get => _shown;
+        set
+        {
+            _shown = value;
+            Visible = value;
+        }
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        Size = TextRenderer.MeasureText(Text, Font, Size.Empty, Ui.Raw) + new Size(Theme.S(2), Theme.S(4));
+        Invalidate();
+        base.OnTextChanged(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, BackColor);
+        var color = _hover.Mix(_color, _color == Theme.Muted ? Theme.Text : Theme.Mid);
+        TextRenderer.DrawText(g, Text, Font, Point.Empty, color, Ui.Raw);
+        using var pen = new Pen(_hover.Mix(BackColor, color));
+        g.DrawLine(pen, 0, Height - Theme.S(3), Width - Theme.S(2), Height - Theme.S(3));
+    }
+}
+
+public sealed class TextField : Painted
+{
+    readonly TextBox _box = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Ui.Text };
+    readonly Fade _hover;
+    readonly Fade _focus;
+
+    public TextField(string placeholder, int maxLength)
+    {
+        Height = Theme.ControlHeight;
+        Cursor = Cursors.IBeam;
+        _hover = Fade.Hover(this);
+        _focus = new Fade(this);
+        _box.PlaceholderText = placeholder;
+        _box.MaxLength = maxLength;
+        _box.MouseEnter += (_, _) => _hover.To(true);
+        _box.MouseLeave += (_, _) => _hover.To(false);
+        _box.GotFocus += (_, _) => _focus.To(true);
+        _box.LostFocus += (_, _) =>
+        {
+            _focus.To(false);
+            Committed?.Invoke();
+        };
+        _box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            Committed?.Invoke();
+        };
+        Controls.Add(_box);
+    }
+
+    public event Action? Committed;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Value
+    {
+        get => _box.Text;
+        set => _box.Text = value;
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        _box.Focus();
+        base.OnClick(e);
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        _box.Width = Width - Theme.S(20);
+        _box.Location = new Point(Theme.S(10), (Height - _box.Height) / 2);
+        base.OnSizeChanged(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, BackColor);
+        var fill = _hover.Mix(Theme.Card, Motion.Mix(Theme.Card, Theme.CardHover, 0.5f));
+        if (_box.BackColor != fill) _box.BackColor = fill;
+        var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+        Ui.Card(g, bounds, fill);
+        using var pen = new Pen(_focus.Mix(_hover.Mix(fill, Theme.Border), Theme.Gold));
+        using var path = Ui.Round(bounds, Theme.Radius);
+        g.DrawPath(pen, path);
+    }
+}
+
+public sealed class Picker : Painted
+{
+    readonly string _caption;
+    readonly Fade _hover;
+    List<(string Text, string Value)> _options = new();
+    string _value = "";
+    DateTime _closedUtc;
+
+    public Picker(string caption)
+    {
+        _caption = caption;
+        Height = Theme.ControlHeight;
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.Selectable, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false);
+        _hover = Fade.Hover(this);
+    }
+
     public event Action? Changed;
 
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public Color Fill { get; set; } = Theme.Card;
-
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Value
     {
         get => _value;
@@ -56,122 +262,271 @@ public sealed class Picker : Control
         Value = value;
     }
 
-    protected override void OnMouseEnter(EventArgs e)
+    public DropList CreateList()
     {
-        _hover = true;
-        Invalidate();
-        base.OnMouseEnter(e);
-    }
-
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        _hover = false;
-        Invalidate();
-        base.OnMouseLeave(e);
+        return new DropList(_options, _value, Width);
     }
 
     protected override void OnClick(EventArgs e)
     {
         base.OnClick(e);
-        _menu.Items.Clear();
-        foreach (var option in _options)
+        if (_options.Count == 0 || DateTime.UtcNow - _closedUtc < TimeSpan.FromMilliseconds(200)) return;
+        var list = CreateList();
+        list.Picked += value =>
         {
-            var item = new ToolStripMenuItem(option.Text) { ForeColor = option.Value == _value ? Theme.Gold : Theme.Text, Padding = new Padding(Theme.S(4), Theme.S(3), Theme.S(4), Theme.S(3)) };
-            item.Click += (_, _) =>
-            {
-                if (_value == option.Value) return;
-                _value = option.Value;
-                Invalidate();
-                Changed?.Invoke();
-            };
-            _menu.Items.Add(item);
-        }
-        _menu.MinimumSize = new Size(Width, 0);
-        _menu.Show(this, new Point(0, Height + 1));
+            if (_value == value) return;
+            _value = value;
+            Invalidate();
+            Changed?.Invoke();
+        };
+        list.Closed += (_, _) =>
+        {
+            _closedUtc = DateTime.UtcNow;
+            BeginInvoke(list.Dispose);
+        };
+        list.Show(this, new Point(0, Height + Theme.S(4)));
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Parent?.BackColor ?? Theme.Back);
-        Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), _hover ? Theme.CardHover : Fill);
+        var g = Prepare(e, BackColor);
+        Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), _hover.Mix(Theme.Card, Theme.CardHover));
         var current = _options.FirstOrDefault(o => o.Value == _value).Text ?? "";
-        var arrow = Theme.S(20);
-        var caption = TextRenderer.MeasureText(g, _caption, Ui.Small, Size.Empty, TextFormatFlags.NoPadding).Width;
-        var left = Theme.S(9);
-        TextRenderer.DrawText(g, _caption, Ui.Small, new Rectangle(left, 0, caption, Height), Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter);
-        TextRenderer.DrawText(g, current, Ui.Small, new Rectangle(left + caption + Theme.S(5), 0, Width - left - caption - Theme.S(5) - arrow, Height), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
-        using var pen = new Pen(Theme.Muted, Theme.S(1) + 0.5f);
+        var arrow = Theme.S(22);
+        var caption = TextRenderer.MeasureText(g, _caption, Ui.Small, Size.Empty, Ui.Raw).Width;
+        var left = Theme.S(10);
+        TextRenderer.DrawText(g, _caption, Ui.Small, new Rectangle(left, 0, caption, Height), Theme.Muted, Ui.Raw | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, current, Ui.Small, new Rectangle(left + caption + Theme.S(6), 0, Width - left - caption - Theme.S(6) - arrow, Height), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
+        using var pen = new Pen(_hover.Mix(Theme.Muted, Theme.Text), Theme.S(1) + 0.5f);
         var x = Width - arrow + Theme.S(4);
         var y = Height / 2 - Theme.S(2);
         g.DrawLines(pen, [new Point(x, y), new Point(x + Theme.S(4), y + Theme.S(4)), new Point(x + Theme.S(8), y)]);
     }
 }
 
-public sealed class Toggle : Control
+public sealed class DropList : ToolStripDropDown
 {
+    public DropList(List<(string Text, string Value)> options, string value, int width)
+    {
+        var rows = new DropRows(options, value, width);
+        rows.Picked += picked =>
+        {
+            Close();
+            Picked?.Invoke(picked);
+        };
+        AutoSize = false;
+        Padding = Padding.Empty;
+        BackColor = Theme.Card;
+        DropShadowEnabled = true;
+        Renderer = new ToolStripProfessionalRenderer(new Colors());
+        Items.Add(new ToolStripControlHost(rows) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty, Size = rows.Size });
+        Size = rows.Size;
+        Opened += (_, _) => rows.Focus();
+    }
+
+    public event Action<string>? Picked;
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Native.RoundPopup(Handle);
+    }
+
+    sealed class Colors : ProfessionalColorTable
+    {
+        public override Color MenuBorder => Theme.Border;
+        public override Color ToolStripDropDownBackground => Theme.Card;
+    }
+}
+
+sealed class DropRows : Painted
+{
+    const int Shown = 14;
+
+    static int Row => Theme.S(30);
+    static int Edge => Theme.S(5);
+
+    readonly List<(string Text, string Value)> _options;
+    readonly string _value;
+    readonly RowFade _rows;
+    int _first;
+
+    public DropRows(List<(string Text, string Value)> options, string value, int width)
+    {
+        _options = options;
+        _value = value;
+        BackColor = Theme.Card;
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.Selectable, true);
+        var text = options.Count == 0 ? 0 : options.Max(o => TextRenderer.MeasureText(o.Text, Ui.Text, Size.Empty, Ui.Raw).Width);
+        Size = new Size(Math.Max(width, text + Theme.S(36)), Edge * 2 + Row * Math.Min(Shown, options.Count));
+        _rows = new RowFade(this, RowBounds);
+        _first = Math.Clamp(options.FindIndex(o => o.Value == value) - Shown + 1, 0, Math.Max(0, options.Count - Shown));
+    }
+
+    public event Action<string>? Picked;
+
+    Rectangle RowBounds(int index)
+    {
+        return new Rectangle(Edge, Edge + Row * (index - _first), Width - Edge * 2 - 1, Row);
+    }
+
+    int At(int y)
+    {
+        var index = (y - Edge) / Row + _first;
+        return y >= Edge && index < _options.Count ? index : -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        _rows.Hover(At(e.Y));
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        var first = Math.Clamp(_first - Math.Sign(e.Delta) * 2, 0, Math.Max(0, _options.Count - Shown));
+        if (first != _first)
+        {
+            _first = first;
+            Invalidate();
+        }
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        var index = At(e.Y);
+        if (e.Button == MouseButtons.Left && index >= 0) Picked?.Invoke(_options[index].Value);
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, Theme.Card);
+        for (var i = _first; i < _options.Count && i < _first + Shown; i++)
+        {
+            var bounds = RowBounds(i);
+            Ui.Card(g, new Rectangle(bounds.X, bounds.Y + 1, bounds.Width, bounds.Height - 2), Motion.Mix(Theme.Card, Theme.CardHover, _rows[i]));
+            TextRenderer.DrawText(g, _options[i].Text, Ui.Text, new Rectangle(bounds.X + Theme.S(10), bounds.Y, bounds.Width - Theme.S(16), bounds.Height), _options[i].Value == _value ? Theme.Gold : Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
+        }
+    }
+}
+
+public sealed class Toggle : Painted
+{
+    readonly Fade _hover;
+    readonly Fade _switch;
     bool _on;
-    bool _hover;
 
     public Toggle(string text)
     {
         Text = text;
-        Height = Theme.S(28);
+        Height = Theme.ControlHeight;
         Cursor = Cursors.Hand;
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false);
+        _hover = Fade.Hover(this);
+        _switch = new Fade(this);
     }
 
     public event Action? Changed;
 
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool On
     {
         get => _on;
         set
         {
             _on = value;
-            Invalidate();
+            _switch.Set(value);
         }
-    }
-
-    protected override void OnMouseEnter(EventArgs e)
-    {
-        _hover = true;
-        Invalidate();
-        base.OnMouseEnter(e);
-    }
-
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        _hover = false;
-        Invalidate();
-        base.OnMouseLeave(e);
     }
 
     protected override void OnClick(EventArgs e)
     {
         base.OnClick(e);
         _on = !_on;
-        Invalidate();
+        _switch.To(_on);
         Changed?.Invoke();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Parent?.BackColor ?? Theme.Back);
+        var g = Prepare(e, BackColor);
         var track = new Rectangle(0, (Height - Theme.S(18)) / 2, Theme.S(36), Theme.S(18));
+        var fill = _switch.Mix(_hover.Mix(Theme.Card, Theme.Border), _hover.Mix(Theme.Accent, Theme.AccentHover));
         using (var path = Ui.Round(track, track.Height / 2))
-        using (var brush = new SolidBrush(_on ? Theme.Accent : _hover ? Theme.Border : Theme.Card))
+        using (var brush = new SolidBrush(fill))
             g.FillPath(brush, path);
         var knob = Theme.S(12);
-        using (var brush = new SolidBrush(_on ? Theme.Text : Theme.Muted))
-            g.FillEllipse(brush, _on ? track.Right - knob - Theme.S(3) : track.X + Theme.S(3), track.Y + (track.Height - knob) / 2, knob, knob);
-        TextRenderer.DrawText(g, Text, Ui.Text, new Rectangle(track.Right + Theme.S(12), 0, Width - track.Right - Theme.S(12), Height), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
+        var from = track.X + Theme.S(3);
+        var to = track.Right - knob - Theme.S(3);
+        using (var brush = new SolidBrush(_switch.Mix(Theme.Muted, Theme.Text)))
+            g.FillEllipse(brush, from + (to - from) * _switch.Value, track.Y + (track.Height - knob) / 2f, knob, knob);
+        TextRenderer.DrawText(g, Text, Ui.Text, new Rectangle(track.Right + Theme.S(12), 0, Width - track.Right - Theme.S(12), Height), _hover.Mix(Motion.Mix(Theme.Muted, Theme.Text, 0.75f), Theme.Text), Ui.Plain | TextFormatFlags.VerticalCenter);
+    }
+}
+
+public sealed class NavButton : Painted
+{
+    static readonly Font NavFont = new("Segoe UI", 12f);
+    static readonly Font BadgeFont = new("Segoe UI Semibold", 8.5f);
+
+    readonly Fade _hover;
+    readonly Fade _select;
+    bool _selected;
+    int _badge;
+
+    public NavButton(string text)
+    {
+        Text = text;
+        Cursor = Cursors.Hand;
+        _hover = Fade.Hover(this);
+        _select = new Fade(this);
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Selected
+    {
+        get => _selected;
+        set
+        {
+            _selected = value;
+            if (IsHandleCreated) _select.To(value);
+            else _select.Set(value);
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Badge
+    {
+        get => _badge;
+        set
+        {
+            _badge = value;
+            Invalidate();
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, Theme.Side);
+        Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), _select.Mix(_hover.Mix(Theme.Side, Motion.Mix(Theme.Side, Theme.Card, 0.7f)), Theme.Card));
+        if (_select.Value > 0f)
+        {
+            using var gold = new SolidBrush(_select.Mix(Theme.Side, Theme.Gold));
+            var height = (Height - Theme.S(16)) * _select.Value;
+            using var path = Ui.Round(new Rectangle(0, (int)((Height - height) / 2), Theme.S(4), Math.Max(Theme.S(4), (int)height)), Theme.S(2));
+            g.FillPath(gold, path);
+        }
+
+        TextRenderer.DrawText(g, Text, NavFont, new Rectangle(Theme.S(14), 0, Width - Theme.S(50), Height), Motion.Mix(Theme.Muted, Theme.Text, Math.Max(_select.Value, _hover.Value)), Ui.Plain | TextFormatFlags.VerticalCenter);
+        if (_badge <= 0) return;
+
+        var size = Theme.S(20);
+        var bounds = new Rectangle(Width - size - Theme.S(12), (Height - size) / 2, size, size);
+        using (var brush = new SolidBrush(Theme.Error))
+            g.FillEllipse(brush, bounds);
+        TextRenderer.DrawText(g, _badge.ToString(), BadgeFont, bounds, Theme.Side, Ui.Raw | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }

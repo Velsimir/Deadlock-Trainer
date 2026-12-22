@@ -15,9 +15,12 @@ public class TrainerPlugin : DeadworksPluginBase
     const float FrontSpawnDistance = 450f;
     const float SurfaceBackoff = 48f;
     const float NavSnapDistance = 400f;
+    const string AimKind = "aim";
     const int LaunchReadyPolls = 3;
     const int LaunchNoPanelPolls = 8;
     const int LaunchStaleMinutes = 30;
+    const int MenuRequestMs = 100;
+    const int MenuRequestStaleSeconds = 3;
 
     static readonly Regex OrbNames = new("orb|xp|soul|gold|currency", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex ParryNames = new("parr|stun|melee", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -36,8 +39,11 @@ public class TrainerPlugin : DeadworksPluginBase
     AimTarget _lastTarget = AimCatalog.Targets[^1];
     AimMove _lastMove = AimCatalog.Moves[1];
     AimLocation? _lastLocation;
-    string _lastKind = "aim";
+    string _lastKind = AimKind;
     readonly Dictionary<string, DrillSetup> _setups = new();
+    MenuState _state = new();
+    int _greetedSlot = -1;
+    long _menuRequestAtMs;
 
     [PluginConfig]
     public TrainerConfig Config { get; set; } = new();
@@ -55,7 +61,9 @@ public class TrainerPlugin : DeadworksPluginBase
         _cleaner = new MapCleaner(_drillLog, Timer);
         AimCatalog.Configure(Config);
         OverviewCamera.Reset();
-        _ui = new TrainerUi(_drillLog, OnUiCommand);
+        RestoreState();
+        if (isReload) _greetedSlot = HumanWithHero()?.Slot ?? -1;
+        _ui = new TrainerUi(_drillLog, OnUiCommand, MenuContextFor);
         _ui.MenuChanged += OnMenuChanged;
         _session = new AimSession(Config, _ui, _drillLog);
 
@@ -119,7 +127,7 @@ public class TrainerPlugin : DeadworksPluginBase
                 break;
             default:
                 _drillLog.Line($"cmd: drill [{action}] -> help");
-                caller.Reply("Упражнения: /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue] | /drill lane [yellow|blue|green] [easy|medium|hard] [off|on] | /drill parry [heavy|sound|feint|spell] [easy|medium|hard] | /drill combo [abrams|venator|haze] [stand|walk] [base|max] | /drill stop | меню: /menu");
+                caller.Reply(L.T("Упражнения", "Drills") + ": /drill aim [abrams|venator|haze] [easy|medium|hard] [mid|green|yellow|blue] | /drill lane [yellow|blue|green] [easy|medium|hard] [off|on] | /drill parry [heavy|sound|feint|spell] [easy|medium|hard] | /drill combo [abrams|venator|haze] [stand|walk] [base|max] | /drill stop | /menu");
                 break;
         }
     }
@@ -140,7 +148,7 @@ public class TrainerPlugin : DeadworksPluginBase
                 caller.Reply(Run("spot mid", () => TeleportToMid(player)));
                 break;
             default:
-                caller.Reply("Место: /spot save | /spot clear | /spot mid");
+                caller.Reply(L.T("Место", "Spot") + ": /spot save | /spot clear | /spot mid");
                 break;
         }
     }
@@ -195,6 +203,7 @@ public class TrainerPlugin : DeadworksPluginBase
 
     public override void OnGameFrame(bool simulating, bool firstTick, bool lastTick)
     {
+        PollMenuRequest();
         if (_drill is { IsRunning: true }) Guard("frame", () => _drill.OnGameFrame());
         if (_drill is { IsRunning: false }) Guard("finish", FinishDrill);
         if (_session.Active) GuardSession("session", () => _session.OnGameFrame());
@@ -309,29 +318,34 @@ public class TrainerPlugin : DeadworksPluginBase
             case "pick":
                 return OpenSetup(player);
             case "new":
-                return _lastKind == "aim" ? OpenSetup(player) : OpenOptions(player, _lastKind);
+                return _lastKind == AimKind ? OpenSetup(player) : OpenOptions(player, _lastKind);
             case "set":
                 return ChangeChoice(player, Part(parts, 1), Part(parts, 2));
             case "start":
                 var chosen = CurrentChoice();
                 return StartAim(player, chosen.Hero, chosen.Move, chosen.Location);
             case "kind":
-                return OpenOptions(player, Part(parts, 1));
+                return Part(parts, 1) == AimKind ? OpenSetup(player) : OpenOptions(player, Part(parts, 1));
             case "opt":
-                if (!SetupFor(_lastKind).Set(Part(parts, 1), Part(parts, 2))) throw new CommandException("Неизвестный выбор: " + command);
+                if (!SetupFor(_lastKind).Set(Part(parts, 1), Part(parts, 2))) throw new CommandException(L.T("Неизвестный выбор: ", "Unknown choice: ") + command);
                 _ui.ShowOptions(slot, SetupFor(_lastKind));
                 return "";
             case "go":
                 return StartDrill(player, _lastKind, Array.Empty<string>());
             case "back":
+            case "home":
                 LeaveSetup(slot);
+                if (_drill is not { IsRunning: true }) _session.End("menu");
                 _ui.ShowMenuPage(slot, TrainerUi.MainPage);
+                return "";
+            case "tools":
+                _ui.ShowMenuPage(slot, TrainerUi.ToolsPage);
                 return "";
             case "aim":
                 return StartAim(player, "", "", "");
             case "again":
             case "repeat":
-                return _lastKind == "aim" ? StartAim(player, "", "", "") : StartDrill(player, _lastKind, Array.Empty<string>());
+                return _lastKind == AimKind ? StartAim(player, "", "", "") : StartDrill(player, _lastKind, Array.Empty<string>());
             case "exit":
                 return ExitTraining(slot);
             case "stop":
@@ -361,7 +375,7 @@ public class TrainerPlugin : DeadworksPluginBase
                 _ui.CloseMenu(slot);
                 return "";
             default:
-                throw new CommandException("Неизвестная кнопка: " + command);
+                throw new CommandException(L.T("Неизвестная кнопка: ", "Unknown button: ") + command);
         }
     }
 
@@ -381,7 +395,7 @@ public class TrainerPlugin : DeadworksPluginBase
         catch (Exception e)
         {
             _drillLog.Line($"cmd: {name} failed: {e}");
-            return "Ошибка: " + e.Message;
+            return L.T("Ошибка: ", "Error: ") + e.Message;
         }
     }
 
@@ -389,14 +403,14 @@ public class TrainerPlugin : DeadworksPluginBase
     {
         var slot = player.Slot;
         var open = _ui.ToggleMenu(slot);
-        return open && !_ui.HasPanels(slot) ? "Меню отправлено, но клиент не сообщил о поддержке панелей Deadworks" : "";
+        return open && !_ui.HasPanels(slot) ? L.T("Меню отправлено, но клиент не сообщил о поддержке панелей Deadworks", "The menu was sent, but the client did not report Deadworks panel support") : "";
     }
 
     string StartAim(CCitadelPlayerController player, string heroKey, string moveKey, string locationKey)
     {
-        var location = locationKey.Length == 0 ? _lastLocation ?? AimCatalog.Locations[0] : AimCatalog.FindLocation(locationKey) ?? throw new CommandException("Локации: mid, green, yellow, blue");
-        var target = heroKey.Length == 0 ? _lastTarget : AimCatalog.FindTarget(heroKey) ?? throw new CommandException("Герои: abrams, venator, haze");
-        var move = moveKey.Length == 0 ? _lastMove : AimCatalog.FindMove(moveKey) ?? throw new CommandException("Уровни: easy, medium, hard");
+        var location = locationKey.Length == 0 ? _lastLocation ?? AimCatalog.Locations[0] : AimCatalog.FindLocation(locationKey) ?? throw new CommandException(L.T("Локации", "Locations") + ": mid, green, yellow, blue");
+        var target = heroKey.Length == 0 ? _lastTarget : AimCatalog.FindTarget(heroKey) ?? throw new CommandException(L.T("Герои", "Heroes") + ": abrams, venator, haze");
+        var move = moveKey.Length == 0 ? _lastMove : AimCatalog.FindMove(moveKey) ?? throw new CommandException(L.T("Уровни", "Levels") + ": easy, medium, hard");
 
         if (_drill is { IsRunning: true }) _drill.Stop("restart");
         _drill = null;
@@ -410,24 +424,26 @@ public class TrainerPlugin : DeadworksPluginBase
         _lastTarget = target;
         _lastMove = move;
         _lastLocation = location;
-        _lastKind = "aim";
-        return $"Aim: {location.Name}, {target.Name}, {move.Name}. Отсчёт {Config.Aim.CountdownSeconds}, затем {Config.Aim.DurationSeconds} с";
+        _lastKind = AimKind;
+        SaveState();
+        return L.T("Аим", "Aim") + $": {L.Stored(location.Name)}, {L.Stored(target.Name)}, {L.Stored(move.Name)}";
     }
 
     string StopDrill()
     {
-        if (_drill is not { IsRunning: true }) return "Тренировка не идёт";
+        if (_drill is not { IsRunning: true }) return L.T("Тренировка не идёт", "No training is running");
         _drill.Stop("command");
         FinishDrill();
-        return "Тренировка остановлена";
+        return L.T("Тренировка остановлена", "Training stopped");
     }
 
     DrillSetup SetupFor(string kindKey)
     {
-        var kind = DrillCatalog.Find(kindKey) ?? throw new CommandException("Тренировки: aim, " + string.Join(", ", DrillCatalog.Kinds.Select(k => k.Key)));
+        var kind = DrillCatalog.Find(kindKey) ?? throw new CommandException(L.T("Тренировки", "Trainings") + ": aim, " + string.Join(", ", DrillCatalog.Kinds.Select(k => k.Key)));
         if (!_setups.TryGetValue(kind.Key, out var setup))
         {
             setup = new DrillSetup(kind);
+            _state.Restore(setup);
             _setups[kind.Key] = setup;
         }
         return setup;
@@ -478,7 +494,8 @@ public class TrainerPlugin : DeadworksPluginBase
             throw;
         }
         _drill = drill;
-        return $"{setup.Kind.Title}: {chosen.Text}";
+        SaveState();
+        return $"{L.Stored(setup.Kind.Title)}: {L.Stored(chosen.Text)}";
     }
 
     void FinishTimed(TimedDrill drill)
@@ -528,6 +545,7 @@ public class TrainerPlugin : DeadworksPluginBase
             _drill = null;
         }
 
+        _lastKind = AimKind;
         var choice = CurrentChoice();
         _lastLocation = AimCatalog.FindLocation(choice.Location);
         _ui.ShowSetup(player.Slot, choice);
@@ -541,20 +559,20 @@ public class TrainerPlugin : DeadworksPluginBase
         switch (group)
         {
             case "loc":
-                var location = AimCatalog.FindLocation(key) ?? throw new CommandException("Неизвестная локация");
+                var location = AimCatalog.FindLocation(key) ?? throw new CommandException(L.T("Неизвестная локация", "Unknown location"));
                 if (_lastLocation?.Key == location.Key) return "";
                 _lastLocation = location;
                 _ui.UpdateSetup(slot, CurrentChoice());
                 BeginOverview(player);
                 return "";
             case "hero":
-                _lastTarget = AimCatalog.FindTarget(key) ?? throw new CommandException("Неизвестный герой");
+                _lastTarget = AimCatalog.FindTarget(key) ?? throw new CommandException(L.T("Неизвестный герой", "Unknown hero"));
                 break;
             case "move":
-                _lastMove = AimCatalog.FindMove(key) ?? throw new CommandException("Неизвестная сложность");
+                _lastMove = AimCatalog.FindMove(key) ?? throw new CommandException(L.T("Неизвестная сложность", "Unknown difficulty"));
                 break;
             default:
-                throw new CommandException("Неизвестный выбор: " + group);
+                throw new CommandException(L.T("Неизвестный выбор: ", "Unknown choice: ") + group);
         }
 
         _ui.UpdateSetup(slot, CurrentChoice());
@@ -595,7 +613,7 @@ public class TrainerPlugin : DeadworksPluginBase
 
         _ui.CloseMenu(slot);
         _session.End("exit");
-        return "Режим тренировки выключен";
+        return L.T("Режим тренировки выключен", "Training mode is off");
     }
 
     void OnMenuChanged(int slot, bool open)
@@ -620,31 +638,31 @@ public class TrainerPlugin : DeadworksPluginBase
         if (!on)
         {
             _cleaner.Restore();
-            return "Крипы и нейтралы снова появляются";
+            return L.T("Крипы и нейтралы снова появляются", "Troopers and neutrals spawn again");
         }
 
         var removed = _cleaner.Apply();
-        return $"Карта очищена: убрано {removed}";
+        return L.T("Карта очищена: убрано ", "Map cleared: removed ") + removed;
     }
 
     string SaveSpot(CCitadelPlayerController player)
     {
         var pawn = RequirePawn(player);
         SavedSpot.From(pawn.Position, pawn.CameraAngles.Y).Save(SpotPath);
-        return $"Место запомнено: {pawn.Position.X:F0} {pawn.Position.Y:F0} {pawn.Position.Z:F0}";
+        return L.T("Место запомнено", "Spot saved") + $": {pawn.Position.X:F0} {pawn.Position.Y:F0} {pawn.Position.Z:F0}";
     }
 
     string ClearSpot()
     {
         if (File.Exists(SpotPath)) File.Delete(SpotPath);
-        return "Место сброшено: тренировка начнётся в миде";
+        return L.T("Место сброшено: тренировка начнётся в миде", "Spot reset: trainings start at mid");
     }
 
     string TeleportToMid(CCitadelPlayerController player)
     {
         var spot = Config.MidSpot;
         RequirePawn(player).TeleportWithView(spot.Position, new Vector3(0f, spot.Yaw, 0f));
-        return "Телепорт в мид";
+        return L.T("Телепорт в мид", "Teleported to mid");
     }
 
     string KickBots()
@@ -659,7 +677,7 @@ public class TrainerPlugin : DeadworksPluginBase
 
         var slots = Players.GetAllControllers().Where(c => c.IsBot).Select(c => c.Slot).Where(slot => slot != drillSlot).ToList();
         foreach (var slot in slots) Server.Kick(slot);
-        return $"Убрано ботов: {slots.Count + (drillSlot >= 0 ? 1 : 0)}";
+        return L.T("Убрано ботов: ", "Bots removed: ") + (slots.Count + (drillSlot >= 0 ? 1 : 0));
     }
 
     string ToggleProbe()
@@ -667,11 +685,11 @@ public class TrainerPlugin : DeadworksPluginBase
         if (_probe.Enabled)
         {
             _probe.Stop();
-            return "Запись событий выключена";
+            return L.T("Запись событий выключена", "Event log is off");
         }
 
         _probe.Start();
-        return "Запись событий включена: logs/probe.log";
+        return L.T("Запись событий включена: logs/probe.log", "Event log is on: logs/probe.log");
     }
 
     string SpawnBotAtAim(CCitadelPlayerController player)
@@ -680,7 +698,7 @@ public class TrainerPlugin : DeadworksPluginBase
         var point = SpawnPoint(pawn, out var mode);
         var bot = Bots.Add(Heroes.Atlas, EnemyTeam(pawn), point, BotDifficulty.Hard, assignLane: false);
         _probe.Line("SPAWN", $"bot {EntityText.Describe(bot)} mode={mode} dist={Vector3.Distance(pawn.Position, point):F0}");
-        return bot == null ? "Бот не создан" : $"Бот создан ({mode})";
+        return bot == null ? L.T("Бот не создан", "Bot not created") : L.T("Бот создан", "Bot created") + $" ({mode})";
     }
 
     string SpawnCreepAtAim(CCitadelPlayerController player)
@@ -689,7 +707,7 @@ public class TrainerPlugin : DeadworksPluginBase
         var point = SpawnPoint(pawn, out var mode);
         var trooper = CNPC_Trooper.Create(point, EnemyTeam(pawn), TrooperType.Normal);
         _probe.Line("SPAWN", $"trooper {EntityText.Describe(trooper)} mode={mode} dist={Vector3.Distance(pawn.Position, point):F0}");
-        return trooper == null ? "Крип не создан" : $"Крип создан ({mode})";
+        return trooper == null ? L.T("Крип не создан", "Trooper not created") : L.T("Крип создан", "Trooper created") + $" ({mode})";
     }
 
     void Poll()
@@ -718,8 +736,7 @@ public class TrainerPlugin : DeadworksPluginBase
         var path = Path.Combine(Config.DataDir, "launch.json");
         if (!File.Exists(path))
         {
-            _launchReadyPolls = 0;
-            _launchNoPanelPolls = 0;
+            GreetHuman();
             return;
         }
 
@@ -744,6 +761,7 @@ public class TrainerPlugin : DeadworksPluginBase
         }
         _launchReadyPolls = 0;
         _launchNoPanelPolls = 0;
+        _greetedSlot = human.Slot;
 
         string mode;
         string place;
@@ -759,6 +777,7 @@ public class TrainerPlugin : DeadworksPluginBase
             place = Text("location");
             target = Text("target");
             move = Text("move");
+            UseLanguage(Text("language"), Text("names"), Text("menuKey"));
             options = document.RootElement.TryGetProperty("options", out var list) && list.ValueKind == JsonValueKind.Array
                 ? list.EnumerateArray().Select(o => o.ValueKind == JsonValueKind.String ? o.GetString() ?? "" : "").ToArray()
                 : Array.Empty<string>();
@@ -793,8 +812,7 @@ public class TrainerPlugin : DeadworksPluginBase
             TeleportToMid(player);
             if (panels) return OpenOptions(player, kind.Key) + $"меню настройки открыто: {kind.Key} {setup.Keys}";
             _lastKind = kind.Key;
-            Chat.PrintToChat(player, "Trainer: меню недоступно — игра запущена без панелей Deadworks.");
-            Chat.PrintToChat(player, $"Старт из чата: /drill {kind.Key} {setup.Keys}");
+            PrintNoPanels(player, $"/drill {kind.Key} {setup.Keys}");
             return $"без панелей: перенос в мид, подсказка в чат ({kind.Key} {setup.Keys})";
         }
 
@@ -805,13 +823,10 @@ public class TrainerPlugin : DeadworksPluginBase
         TeleportToMid(player);
         if (!panels)
         {
-            Chat.PrintToChat(player, "Trainer: меню недоступно — игра запущена без панелей Deadworks.");
-            Chat.PrintToChat(player, location == null
-                ? $"Старт из чата: /drill aim {_lastTarget.Key} {_lastMove.Key} (abrams|venator|haze, easy|medium|hard)"
-                : $"Старт из чата на линии «{location.Name}»: /drill aim {_lastTarget.Key} {_lastMove.Key} {location.Key} (abrams|venator|haze, easy|medium|hard)");
+            PrintNoPanels(player, $"/drill aim {_lastTarget.Key} {_lastMove.Key}" + (location == null ? "" : " " + location.Key) + " (abrams|venator|haze, easy|medium|hard)");
             return "без панелей: перенос в мид, подсказка в чат" + (location == null ? "" : $" ({location.Key})");
         }
-        if (mode == "aim")
+        if (mode == AimKind)
         {
             if (location != null) _lastLocation = location;
             OpenSetup(player);
@@ -820,6 +835,124 @@ public class TrainerPlugin : DeadworksPluginBase
 
         _ui.ShowMenuPage(slot, TrainerUi.MainPage);
         return "главное меню открыто";
+    }
+
+    static void PrintNoPanels(CCitadelPlayerController player, string command)
+    {
+        Chat.PrintToChat(player, L.T("Trainer: меню недоступно — игра запущена без панелей Deadworks.", "Trainer: no menu — the game was started without Deadworks panels."));
+        Chat.PrintToChat(player, L.T("Старт из чата: ", "Start from chat: ") + command);
+    }
+
+    static CCitadelPlayerController? HumanWithHero()
+    {
+        var human = Players.GetAllControllers().FirstOrDefault(c => !c.IsBot);
+        var pawn = human == null ? null : EntityText.Safe(() => human.GetHeroPawn());
+        return pawn != null && pawn.Health > 0 ? human : null;
+    }
+
+    void GreetHuman()
+    {
+        if (Players.GetAllControllers().All(c => c.IsBot)) _greetedSlot = -1;
+        var human = HumanWithHero();
+        if (human == null || human.Slot == _greetedSlot)
+        {
+            _launchReadyPolls = 0;
+            _launchNoPanelPolls = 0;
+            return;
+        }
+
+        var panels = _ui.HasPanels(human.Slot);
+        if (panels ? ++_launchReadyPolls < LaunchReadyPolls : ++_launchNoPanelPolls < LaunchNoPanelPolls) return;
+        _launchReadyPolls = 0;
+        _launchNoPanelPolls = 0;
+        _greetedSlot = human.Slot;
+        if (_drill is { IsRunning: true } || _ui.IsMenuOpen(human.Slot)) return;
+        Run("greet", () => Greet(human, panels));
+    }
+
+    string Greet(CCitadelPlayerController player, bool panels)
+    {
+        if (!panels)
+        {
+            PrintNoPanels(player, "/drill aim | lane | parry | combo");
+            return "no panels, chat hint";
+        }
+        _ui.ShowMenuPage(player.Slot, TrainerUi.MainPage);
+        return "menu open";
+    }
+
+    void PollMenuRequest()
+    {
+        var now = Environment.TickCount64;
+        if (now < _menuRequestAtMs) return;
+        _menuRequestAtMs = now + MenuRequestMs;
+        var path = Path.Combine(Config.DataDir, "menu.request");
+        if (!File.Exists(path)) return;
+
+        string[] words;
+        try
+        {
+            var stale = DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromSeconds(MenuRequestStaleSeconds);
+            words = File.ReadAllText(path).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            File.Delete(path);
+            if (stale) return;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        UseLanguage(Part(words, 1), Part(words, 2), "");
+        var human = HumanWithHero();
+        Run("menu request", () => human == null ? "no hero" : RequestMenu(human));
+    }
+
+    string RequestMenu(CCitadelPlayerController player)
+    {
+        ToggleMenu(player);
+        return _ui.IsMenuOpen(player.Slot) ? "menu open" : "menu closed";
+    }
+
+    MenuContext MenuContextFor(int slot)
+    {
+        var last = _lastKind == AimKind ? L.T("Аим", "Aim") : L.Stored(DrillCatalog.Find(_lastKind)?.Title ?? "");
+        return new MenuContext(_drill is { IsRunning: true }, _session.Active && _session.Slot == slot, last, _state.MenuKey);
+    }
+
+    void RestoreState()
+    {
+        _state = MenuState.Load(Config.DataDir);
+        L.Use(_state.Language, _state.Names);
+        _lastLocation = AimCatalog.FindLocation(_state.Location) ?? _lastLocation;
+        _lastTarget = AimCatalog.FindTarget(_state.Hero) ?? _lastTarget;
+        _lastMove = AimCatalog.FindMove(_state.Move) ?? _lastMove;
+        if (DrillCatalog.Find(_state.Kind) != null) _lastKind = _state.Kind;
+    }
+
+    void UseLanguage(string language, string names, string menuKey)
+    {
+        L.Use(language, names);
+        if (menuKey.Length > 0) _state.MenuKey = menuKey;
+        SaveState();
+    }
+
+    void SaveState()
+    {
+        _state.Language = L.Key;
+        _state.Names = L.NamesKey;
+        _state.Kind = _lastKind;
+        _state.Location = _lastLocation?.Key ?? "";
+        _state.Hero = _lastTarget.Key;
+        _state.Move = _lastMove.Key;
+        foreach (var (key, setup) in _setups) _state.Drills[key] = setup.Keys;
+        try
+        {
+            _state.Save(Config.DataDir);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _drillLog.Line("menu state not saved: " + e.Message);
+        }
     }
 
     void PollRemote()
@@ -911,6 +1044,12 @@ public class TrainerPlugin : DeadworksPluginBase
             return StartAim(controller, words.Length > 2 ? words[2] : "", words.Length > 3 ? words[3] : "", place.Key);
         }
 
+        if (words[0] == "lang")
+        {
+            UseLanguage(arg, words.Length > 2 ? words[2] : "", "");
+            return $"{L.Key} {L.NamesKey}";
+        }
+
         if (words[0] == "launchtest")
         {
             var stand = Bots.Add(Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
@@ -926,7 +1065,12 @@ public class TrainerPlugin : DeadworksPluginBase
         {
             var stand = Bots.Add(Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("stand-in bot failed");
             var controller = stand.Controller ?? throw new CommandException("stand-in has no controller");
-            return string.Join(" | ", words.Skip(1).Select(command => command + " -> " + RunMenuCommand(controller, command)));
+            return string.Join(" | ", words.Skip(1).Select(command => command + " -> " + command switch
+            {
+                "toggle" => RequestMenu(controller),
+                "greet" => Greet(controller, true),
+                _ => RunMenuCommand(controller, command),
+            } + " @" + (_ui.IsMenuOpen(controller.Slot) ? _ui.MenuPage(controller.Slot) : "closed")));
         }
 
         if (words[0] == "drilltest")
@@ -1150,12 +1294,12 @@ public class TrainerPlugin : DeadworksPluginBase
 
     static CCitadelPlayerController RequirePlayer(Caller caller)
     {
-        return caller.Player ?? throw new CommandException("Команда работает только из игры");
+        return caller.Player ?? throw new CommandException(L.T("Команда работает только из игры", "This command works only in the game"));
     }
 
     static CCitadelPlayerPawn RequirePawn(CCitadelPlayerController player)
     {
-        return player.GetHeroPawn() ?? throw new CommandException("Нет героя: сначала зайди в игру");
+        return player.GetHeroPawn() ?? throw new CommandException(L.T("Нет героя: сначала зайди в игру", "No hero: join the game first"));
     }
 
     static int EnemyTeam(CBaseEntity pawn)

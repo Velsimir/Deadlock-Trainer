@@ -47,7 +47,7 @@ public sealed class DrillSetup
         {
             if (keys[i].Length == 0 || keys[i] == "-") continue;
             if (!Set(Kind.Options[i].Key, keys[i]))
-                throw new CommandException($"{Kind.Options[i].Title}: {string.Join(", ", Kind.Options[i].Choices.Select(c => c.Key))}");
+                throw new CommandException($"{L.Stored(Kind.Options[i].Title)}: {string.Join(", ", Kind.Options[i].Choices.Select(c => c.Key))}");
         }
     }
 

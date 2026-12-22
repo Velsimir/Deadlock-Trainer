@@ -74,7 +74,7 @@ public static class ItemPainter
     public static int Measure(DefenseItem item, int width)
     {
         var textWidth = width - Icon - Gap;
-        var height = Theme.S(22) + Line(item.Note, Ui.Small, textWidth) + Line(item.Owned, Ui.Small, textWidth) + Line(item.Stats, Ui.Text, textWidth) + Line(item.Description, Ui.Small, textWidth);
+        var height = Theme.S(22) + Line(item.Note, Ui.Small, textWidth) + Line(item.Ally, Ui.Small, textWidth) + Line(item.Owned, Ui.Small, textWidth) + Line(item.Stats, Ui.Text, textWidth) + Line(item.Description, Ui.Small, textWidth);
         return Math.Max(Icon, height);
     }
 
@@ -97,22 +97,23 @@ public static class ItemPainter
         var x = bounds.X + icon + Gap;
         var width = bounds.Right - x;
         var y = bounds.Y;
-        var cost = item.Cost > 0 ? $"{item.Cost} душ" : "";
+        var cost = item.Cost > 0 ? L.T($"{item.Cost} душ", $"{item.Cost} souls") : "";
         if (compact)
         {
             TextRenderer.DrawText(g, item.Name, Ui.Strong, new Rectangle(x, y + Theme.S(2), width, Theme.S(20)), Theme.Text, Ui.Plain);
-            var costSize = cost.Length == 0 ? 0 : TextRenderer.MeasureText(g, cost, Ui.Small, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(8);
-            if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Point(x, y + Theme.S(23)), Theme.Gold, TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, item.Stats.Length > 0 ? item.Stats : item.Description, Ui.Small, new Rectangle(x + costSize, y + Theme.S(23), width - costSize, Theme.S(18)), Theme.Muted, Ui.Plain);
+            var costSize = cost.Length == 0 ? 0 : TextRenderer.MeasureText(g, cost, Ui.Small, Size.Empty, Ui.Raw).Width + Theme.S(8);
+            if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Point(x, y + Theme.S(23)), Theme.Gold, Ui.Raw);
+            TextRenderer.DrawText(g, item.Short.Length > 0 ? item.Short : item.Stats.Length > 0 ? item.Stats : item.Description, Ui.Small, new Rectangle(x + costSize, y + Theme.S(23), width - costSize, Theme.S(18)), Theme.Muted, Ui.Plain);
             return;
         }
 
-        var costWidth = cost.Length == 0 ? 0 : TextRenderer.MeasureText(g, cost, Ui.Small, Size.Empty, TextFormatFlags.NoPadding).Width;
+        var costWidth = cost.Length == 0 ? 0 : TextRenderer.MeasureText(g, cost, Ui.Small, Size.Empty, Ui.Raw).Width;
         TextRenderer.DrawText(g, item.Name, Ui.Strong, new Rectangle(x, y, width - costWidth - Theme.S(8), Theme.S(20)), Theme.Text, Ui.Plain);
-        if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Rectangle(bounds.Right - costWidth, y + Theme.S(1), costWidth, Theme.S(20)), Theme.Gold, TextFormatFlags.NoPadding);
+        if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Rectangle(bounds.Right - costWidth, y + Theme.S(1), costWidth, Theme.S(20)), Theme.Gold, Ui.Raw);
         y += Theme.S(22);
 
         y += Part(g, item.Note, Ui.Small, Theme.Gold, x, y, width);
+        y += Part(g, item.Ally, Ui.Small, Theme.Text, x, y, width);
         y += Part(g, item.Owned, Ui.Small, item.Have ? Theme.AccentHover : Theme.Error, x, y, width);
         y += Part(g, item.Stats, Ui.Text, Theme.AccentHover, x, y, width);
         Part(g, item.Description, Ui.Small, Theme.Muted, x, y, width);

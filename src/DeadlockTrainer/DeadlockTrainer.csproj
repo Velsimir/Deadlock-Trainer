@@ -11,6 +11,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="DeadworksManaged.Api">
       <HintPath>$(ManagedDir)\DeadworksManaged.Api.dll</HintPath>
       <Private>false</Private>

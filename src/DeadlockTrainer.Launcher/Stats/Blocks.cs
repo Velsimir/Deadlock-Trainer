@@ -6,18 +6,25 @@ readonly record struct BarRow(string Label, double Percent, Color Color, string 
 
 static class Blocks
 {
+    public static bool Seen(Graphics g, int y, int height)
+    {
+        var clip = g.VisibleClipBounds;
+        var margin = Theme.S(8);
+        return y - margin < clip.Bottom && y + height + margin > clip.Top;
+    }
+
     public static int Text(Graphics? g, string text, Font font, Color color, int x, int y, int width)
     {
         if (text.Length == 0) return 0;
         var height = TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue), Ui.Wrap).Height;
-        if (g != null) TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, height), color, Ui.Wrap);
+        if (g != null && Seen(g, y, height)) TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, height), color, Ui.Wrap);
         return height;
     }
 
     public static int Bars(Graphics? g, IReadOnlyList<BarRow> rows, int x, int y, int width, int labelWidth, int valueWidth)
     {
         var row = Theme.S(24);
-        if (g == null) return row * rows.Count;
+        if (g == null || !Seen(g, y, row * rows.Count)) return row * rows.Count;
         for (var i = 0; i < rows.Count; i++)
         {
             var top = y + row * i;
@@ -31,7 +38,7 @@ static class Blocks
             }
             TextRenderer.DrawText(g, rows[i].Label, Ui.Text, new Rectangle(left, top, x + labelWidth - left - Theme.S(8), row), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
             Ui.Bar(g, new Rectangle(x + labelWidth, top + (row - Theme.S(10)) / 2, width - labelWidth - valueWidth, Theme.S(10)), rows[i].Percent, rows[i].Color, rows[i].Marker);
-            TextRenderer.DrawText(g, rows[i].Value, Ui.Strong, new Rectangle(x + width - valueWidth, top, valueWidth, row), rows[i].Color, TextFormatFlags.NoPadding | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, rows[i].Value, Ui.Strong, new Rectangle(x + width - valueWidth, top, valueWidth, row), rows[i].Color, Ui.Raw | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }
         return row * rows.Count;
     }
@@ -43,7 +50,7 @@ static class Blocks
         var cellHeight = Theme.S(58);
         var perRow = Math.Max(1, width / cellWidth);
         var rows = (items.Count + perRow - 1) / perRow;
-        if (g == null) return rows * cellHeight;
+        if (g == null || !Seen(g, y, rows * cellHeight)) return rows * cellHeight;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         using var veil = new SolidBrush(Color.FromArgb(170, Theme.Back));
         for (var i = 0; i < items.Count; i++)
@@ -57,7 +64,7 @@ static class Blocks
             else TextRenderer.DrawText(g, items[i].Name.Length > 0 ? items[i].Name[..1] : "?", Ui.Strong, frame, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             var gone = items[i].Sold > 0;
             if (gone) g.FillRectangle(veil, frame);
-            TextRenderer.DrawText(g, Ui.Clock(items[i].Time), Ui.Caps, new Rectangle(left - Theme.S(4), top + icon + Theme.S(2), icon + Theme.S(8), Theme.S(16)), gone ? Theme.Border : Theme.Muted, TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter);
+            TextRenderer.DrawText(g, Ui.Clock(items[i].Time), Ui.Caps, new Rectangle(left - Theme.S(4), top + icon + Theme.S(2), icon + Theme.S(8), Theme.S(16)), gone ? Theme.Border : Theme.Muted, Ui.Raw | TextFormatFlags.HorizontalCenter);
         }
         return rows * cellHeight;
     }
@@ -67,8 +74,8 @@ static class Blocks
         Ui.Card(g, bounds, Theme.Card);
         var left = bounds.X + Theme.S(14);
         TextRenderer.DrawText(g, caption, Ui.Small, new Rectangle(left, bounds.Y + Theme.S(7), bounds.Width - Theme.S(20), Theme.S(18)), Theme.Muted, Ui.Plain);
-        var size = TextRenderer.MeasureText(g, value, valueFont, Size.Empty, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, value, valueFont, new Point(left - Theme.S(1), bounds.Y + Theme.S(25)), color, TextFormatFlags.NoPadding);
+        var size = TextRenderer.MeasureText(g, value, valueFont, Size.Empty, Ui.Raw);
+        TextRenderer.DrawText(g, value, valueFont, new Point(left - Theme.S(1), bounds.Y + Theme.S(25)), color, Ui.Raw);
         TextRenderer.DrawText(g, note, Ui.Small, new Rectangle(left + size.Width + Theme.S(8), bounds.Y + Theme.S(37), bounds.Width - size.Width - Theme.S(30), Theme.S(18)), Theme.Muted, Ui.Plain);
     }
 
@@ -78,7 +85,7 @@ static class Blocks
         var height = Bars(g, rows, x, y, width, Theme.S(190), Theme.S(52));
         if (causes.Count == 0) return height;
         height += Theme.S(8);
-        return height + Text(g, "Чаще всего: " + string.Join("; ", causes.Select(StatsCalculator.Describe)) + ".", Ui.Text, Theme.Muted, x, y + height, width);
+        return height + Text(g, L.T("Чаще всего: ", "Most often: ") + string.Join("; ", causes.Select(StatsCalculator.Describe)) + ".", Ui.Text, Theme.Muted, x, y + height, width);
     }
 
     public static int Items(Graphics? g, string dataDir, IEnumerable<DefenseItem> items, int x, int y, int width, bool headings)
@@ -96,7 +103,7 @@ static class Blocks
             {
                 var height = ItemPainter.Measure(item, width - pad * 2);
                 var card = new Rectangle(x, y, width, height + pad * 2);
-                if (g != null)
+                if (g != null && Seen(g, card.Y, card.Height))
                 {
                     Ui.Card(g, card, Theme.Card);
                     ItemPainter.Draw(g, new Rectangle(card.X + pad, card.Y + pad, card.Width - pad * 2, height), item, Pictures.Item(dataDir, item.Class), false);

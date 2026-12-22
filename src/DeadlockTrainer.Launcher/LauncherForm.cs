@@ -1,6 +1,6 @@
 namespace DeadlockTrainer.Launcher;
 
-public sealed class LauncherForm : Form
+public sealed class LauncherForm : FrameForm
 {
     enum Page
     {
@@ -11,173 +11,156 @@ public sealed class LauncherForm : Form
         Settings,
     }
 
-    static int SideWidth => Theme.S(200);
-    static int PageWidth => Theme.S(880);
-    static int PageHeight => Theme.S(610);
-    static int Pad => Theme.S(24);
-
     const string DeadworksSite = "https://deadworks.net";
-    const string ChatHint = "/drill aim";
-    const string AimKey = "aim";
+
+    static readonly Size Smallest = new(1080, 668);
+
+    static int SideWidth => Theme.S(200);
+    static int LogoHeight => Theme.S(84);
 
     readonly LauncherSettings _settings;
     readonly TrainerSession _session;
     readonly GameInstall _install;
-    readonly Panel _side = new();
-    readonly Panel _train = new();
-    readonly StatsPage _statsPage;
-    readonly MatchesPage _matchesPage;
-    readonly ResultsPage _resultsPage;
-    readonly SettingsPage _settingsPage;
-    readonly NavButton _navTrain = new("Тренировки");
-    readonly NavButton _navStats = new("Статистика");
-    readonly NavButton _navMatches = new("Матчи");
-    readonly NavButton _navResults = new("Результаты");
-    readonly NavButton _navSettings = new("Настройки");
-    readonly Label _server = new();
-    readonly Button _stop;
-    readonly FlowLayoutPanel _footer = new();
-    readonly LinkLabel _updateLink = new();
-    readonly LinkLabel _deadworksLink = new();
-    readonly LinkLabel _clientLink = new();
-    readonly LinkLabel _removeLink = new();
+    readonly MenuKeyWatcher _menuKey;
+    readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
+    readonly CancellationTokenSource _cancel = new();
+    SidePanel _side = null!;
+    TrainPage _train = null!;
+    StatsPage _statsPage = null!;
+    MatchesPage _matchesPage = null!;
+    ResultsPage _resultsPage = null!;
+    SettingsPage _settingsPage = null!;
+    NavButton[] _nav = [];
+    Panel _line = null!;
+    Label _server = null!;
+    FlatButton _stop = null!;
+    Label _version = null!;
+    TextLink _updateLink = null!;
+    TextLink _deadworksLink = null!;
+    TextLink _clientLink = null!;
+    TextLink _removeLink = null!;
     ReleaseInfo? _selfRelease;
     ReleaseInfo? _deadworksRelease;
     bool _restarting;
-    readonly List<ModeCard> _cards = new();
-    readonly Label _status = new();
-    readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
-    readonly CancellationTokenSource _cancel = new();
     bool _busy;
 
-    public LauncherForm(LauncherSettings settings)
+    public LauncherForm(LauncherSettings settings) : base(true)
     {
         _settings = settings;
         _session = new TrainerSession(settings);
         _install = new GameInstall(settings);
         _session.GameInfoPatched += _install.MarkGameInfoPatched;
+        _menuKey = new MenuKeyWatcher(settings, _session);
 
-        Text = "Deadlock Trainer";
-        if (Ui.AppIcon != null) Icon = Ui.AppIcon;
-        BackColor = Theme.Back;
-        ForeColor = Theme.Text;
-        Font = Ui.Text;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
+        DragHeight = LogoHeight;
         StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size(SideWidth + PageWidth, PageHeight);
+        MinimumSize = OuterSize(new Size(Theme.S(Smallest.Width), Theme.S(Smallest.Height)));
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Size = settings.WindowWidth > 0
+            ? new Size(Math.Min(area.Width, Theme.S(settings.WindowWidth)), Math.Min(area.Height, Theme.S(settings.WindowHeight)))
+            : MinimumSize;
 
-        _side.Location = Point.Empty;
-        _side.Size = new Size(SideWidth, PageHeight);
-        _side.BackColor = Theme.Side;
-        _side.Controls.Add(new Label
+        Build(Page.Train);
+        _timer.Tick += (_, _) => OnTick();
+        _timer.Start();
+    }
+
+    void Build(Page page)
+    {
+        SuspendLayout();
+        _side = new SidePanel(LogoHeight);
+        _side.Controls.Add(new Caption
         {
             Text = "DEADLOCK\nTRAINER",
             Font = new Font("Segoe UI Semibold", 15f),
             ForeColor = Theme.Gold,
-            AutoSize = true,
-            Location = new Point(Theme.S(18), Theme.S(18)),
+            Location = new Point(Theme.S(18), Theme.S(14)),
         });
 
-        var navTop = Theme.S(98);
-        foreach (var nav in new[] { _navTrain, _navStats, _navMatches, _navResults, _navSettings })
+        _nav =
+        [
+            new NavButton(L.T("Тренировки", "Trainings")),
+            new NavButton(L.T("Статистика", "Statistics")),
+            new NavButton(L.T("Матчи", "Matches")),
+            new NavButton(L.T("Результаты", "Results")),
+            new NavButton(L.T("Настройки", "Settings")),
+        ];
+        var top = LogoHeight + Theme.S(4);
+        for (var i = 0; i < _nav.Length; i++)
         {
-            nav.Location = new Point(Theme.S(10), navTop);
-            nav.Size = new Size(SideWidth - Theme.S(20), Theme.S(42));
-            navTop += nav.Height + Theme.S(6);
-            _side.Controls.Add(nav);
+            var target = (Page)i;
+            _nav[i].SetBounds(Theme.S(10), top, SideWidth - Theme.S(20), Theme.S(42));
+            _nav[i].Click += (_, _) => ShowPage(target);
+            _side.Controls.Add(_nav[i]);
+            top += Theme.S(48);
         }
-        _navTrain.Click += (_, _) => ShowPage(Page.Train);
-        _navStats.Click += (_, _) => ShowPage(Page.Stats);
-        _navMatches.Click += (_, _) => ShowPage(Page.Matches);
-        _navResults.Click += (_, _) => ShowPage(Page.Results);
-        _navSettings.Click += (_, _) => ShowPage(Page.Settings);
 
-        _server.Location = new Point(Theme.S(20), PageHeight - Theme.S(108));
-        _server.Size = new Size(SideWidth - Theme.S(30), Theme.S(22));
-        _server.Font = Ui.Small;
-        _side.Controls.Add(_server);
-
-        _stop = Ui.Flat("Выключить сервер", Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
-        _stop.Location = new Point(Theme.S(10), PageHeight - Theme.S(82));
-        _stop.Size = new Size(SideWidth - Theme.S(20), Theme.S(32));
+        _line = new Panel { BackColor = Theme.Card, Bounds = new Rectangle(Theme.S(20), top + Theme.S(6), SideWidth - Theme.S(40), 1) };
+        _server = new Label { UseMnemonic = false, Font = Ui.Small, Bounds = new Rectangle(Theme.S(20), _line.Bottom + Theme.S(12), SideWidth - Theme.S(30), Theme.S(22)) };
+        _stop = Ui.Flat(L.T("Выключить сервер", "Stop server"), Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
+        _stop.SetBounds(Theme.S(10), _server.Bottom + Theme.S(6), SideWidth - Theme.S(20), Theme.S(32));
         _stop.Click += (_, _) => StopServer();
-        _side.Controls.Add(_stop);
-
-        _side.Controls.Add(new Label { Text = SelfUpdate.CurrentText, ForeColor = Theme.Border, Font = Ui.Small, AutoSize = true, Location = new Point(Theme.S(20), PageHeight - Theme.S(34)) });
+        _version = new Label { UseMnemonic = false, Text = L.T("Версия ", "Version ") + SelfUpdate.CurrentText, ForeColor = Theme.Border, Font = Ui.Small, AutoSize = true };
+        _side.Controls.AddRange([_line, _server, _stop, _version]);
         Controls.Add(_side);
 
-        var inner = PageWidth - Pad * 2;
-        _train.Location = new Point(SideWidth, 0);
-        _train.Size = new Size(PageWidth, PageHeight);
-        _train.BackColor = Theme.Back;
-        _train.Controls.Add(new Label { Text = "Тренировки", Font = Ui.Title, AutoSize = true, Location = new Point(Pad - Theme.S(4), Theme.S(14)) });
-        _train.Controls.Add(new Label
-        {
-            Text = "Нажми на режим — сервер и игра поднимутся сами. Настройки режима можно выбрать заранее на его карточке.",
-            ForeColor = Theme.Muted,
-            AutoSize = true,
-            Location = new Point(Pad, Theme.S(62)),
-        });
+        _updateLink = new TextLink(Theme.Gold, () => _ = UpdateSelfAsync());
+        _deadworksLink = new TextLink(Theme.Gold, () => _ = UpdateDeadworksAsync());
+        _clientLink = new TextLink(Theme.Muted, () => OpenLink(DeadworksSite)) { Text = L.T("Меню в игре: нужен клиент Deadworks", "In-game menu: the Deadworks client is needed") };
+        _removeLink = new TextLink(Theme.Muted, RemoveFromGame) { Text = L.T("Удалить из игры", "Remove from the game") };
+        _train = new TrainPage(Run, [_updateLink, _deadworksLink, _clientLink, _removeLink]);
 
-        var top = Theme.S(98);
-        foreach (var mode in TrainingMode.All)
-        {
-            var card = new ModeCard(mode) { Location = new Point(Pad, top), Width = inner };
-            card.Click += (_, _) =>
-            {
-                if (card.Mode.Link != null) OpenLink(card.Mode.Link);
-                else if (card.Mode.Available) _ = LaunchAsync(card.Mode);
-            };
-            if (mode.Key == AimKey) AddAimOptions(card);
-            else if (mode.Options != null) AddModeOptions(card);
-            _cards.Add(card);
-            _train.Controls.Add(card);
-            top += card.Height + Theme.S(8);
-        }
-
-        _status.Location = new Point(Pad, top + Theme.S(6));
-        _status.Size = new Size(inner, Theme.S(42));
-        _status.ForeColor = Theme.Muted;
-        _train.Controls.Add(_status);
-
-        _footer.Location = new Point(Pad - Theme.S(3), PageHeight - Theme.S(34));
-        _footer.Size = new Size(inner + Theme.S(6), Theme.S(24));
-        _footer.WrapContents = false;
-        AddFooterLink(_updateLink, Theme.Gold, () => _ = UpdateSelfAsync());
-        AddFooterLink(_deadworksLink, Theme.Gold, () => _ = UpdateDeadworksAsync());
-        AddFooterLink(_clientLink, Theme.Muted, () => OpenLink(DeadworksSite));
-        AddFooterLink(_removeLink, Theme.Muted, () => RemoveFromGame());
-        _clientLink.Text = "Меню в игре: нужен клиент Deadworks";
-        _removeLink.Text = "Удалить из игры";
-        _train.Controls.Add(_footer);
-        Controls.Add(_train);
-
-        _statsPage = new StatsPage(settings, new Size(PageWidth, PageHeight), Pad) { Location = new Point(SideWidth, 0), Visible = false };
+        _statsPage = new StatsPage(_settings);
         _statsPage.LaunchRequested += (mode, location) =>
         {
             if (_busy) return;
             ShowPage(Page.Train);
             _ = LaunchAsync(mode, location);
         };
-        Controls.Add(_statsPage);
-
-        _matchesPage = new MatchesPage(settings, new Size(PageWidth, PageHeight), Pad) { Location = new Point(SideWidth, 0), Visible = false };
-        Controls.Add(_matchesPage);
+        _matchesPage = new MatchesPage(_settings);
         _statsPage.ReportChanged += ShowReport;
-        ShowReport();
-
-        _resultsPage = new ResultsPage(settings, new Size(PageWidth, PageHeight), Pad) { Location = new Point(SideWidth, 0), Visible = false };
-        Controls.Add(_resultsPage);
-        _settingsPage = new SettingsPage(settings, new Size(PageWidth, PageHeight), Pad, AskDeadlockDir) { Location = new Point(SideWidth, 0), Visible = false };
+        _resultsPage = new ResultsPage(_settings);
+        _settingsPage = new SettingsPage(_settings, AskDeadlockDir);
         _settingsPage.Changed += RefreshState;
-        Controls.Add(_settingsPage);
+        _settingsPage.LanguageChanged += Rebuild;
 
-        ShowPage(Page.Train);
+        ShowPage(page);
+        Controls.AddRange(Pages());
+        ResumeLayout(true);
+        ShowReport();
         RefreshState();
-        _timer.Tick += (_, _) => OnTick();
-        _timer.Start();
+    }
+
+    Control[] Pages()
+    {
+        return [_train, _statsPage, _matchesPage, _resultsPage, _settingsPage];
+    }
+
+    void Rebuild()
+    {
+        _statsPage.Cancel();
+        var old = Pages().Append(_side).ToList();
+        Build(Page.Settings);
+        foreach (var control in old)
+        {
+            Controls.Remove(control);
+            control.Dispose();
+        }
+        _statsPage.LoadNames();
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (_settingsPage == null || ClientSize.Width == 0) return;
+        _side.SetBounds(0, 0, SideWidth, ClientSize.Height);
+        foreach (var page in Pages()) page.SetBounds(SideWidth, 0, ClientSize.Width - SideWidth, ClientSize.Height);
+    }
+
+    void Run(TrainingMode mode)
+    {
+        if (mode.Link != null) OpenLink(mode.Link);
+        else _ = LaunchAsync(mode);
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -187,6 +170,8 @@ public sealed class LauncherForm : Form
     {
         base.OnShown(e);
         if (Offline) return;
+        if (_settings.WindowMaximized) WindowState = FormWindowState.Maximized;
+        _statsPage.LoadNames();
         if (_settings.CheckUpdates) _ = CheckUpdatesAsync();
         _statsPage.AutoRefresh();
     }
@@ -220,75 +205,20 @@ public sealed class LauncherForm : Form
         ShowPage(Page.Settings);
     }
 
-    void AddAimOptions(ModeCard card)
-    {
-        var right = card.Width - Theme.S(160);
-        foreach (var (caption, options, name, width) in new[]
-        {
-            ("Бот", AimOptions.Moves, nameof(LauncherSettings.AimMove), 124),
-            ("Цель", AimOptions.Targets, nameof(LauncherSettings.AimTarget), 124),
-            ("Место", AimOptions.Locations, nameof(LauncherSettings.AimLocation), 166),
-        })
-        {
-            var picker = new Picker(caption) { Width = Theme.S(width), Fill = Theme.Back };
-            picker.Location = new Point(right - picker.Width, (card.Height - picker.Height) / 2);
-            picker.SetOptions(options, AimValue(name));
-            picker.Changed += () =>
-            {
-                switch (name)
-                {
-                    case nameof(LauncherSettings.AimMove): _settings.AimMove = picker.Value; break;
-                    case nameof(LauncherSettings.AimTarget): _settings.AimTarget = picker.Value; break;
-                    default: _settings.AimLocation = picker.Value; break;
-                }
-                _settings.Save(name, picker.Value);
-            };
-            card.Controls.Add(picker);
-            right = picker.Left - Theme.S(8);
-        }
-        card.Reserved = card.Width - Theme.S(230) - right + Theme.S(24);
-    }
-
-    void AddModeOptions(ModeCard card)
-    {
-        var mode = card.Mode;
-        var right = card.Width - Theme.S(160);
-        foreach (var option in mode.Options!.Reverse())
-        {
-            var picker = new Picker(option.Caption) { Width = Theme.S(option.Width), Fill = Theme.Back };
-            picker.Location = new Point(right - picker.Width, (card.Height - picker.Height) / 2);
-            picker.SetOptions(option.Choices, _settings.Option(mode, option));
-            picker.Changed += () => _settings.SaveOption(mode, option, picker.Value);
-            card.Controls.Add(picker);
-            right = picker.Left - Theme.S(8);
-        }
-        card.Reserved = card.Width - Theme.S(230) - right + Theme.S(24);
-    }
-
-    string AimValue(string name)
-    {
-        return name switch
-        {
-            nameof(LauncherSettings.AimMove) => _settings.AimMove,
-            nameof(LauncherSettings.AimTarget) => _settings.AimTarget,
-            _ => _settings.AimLocation,
-        };
-    }
-
     void ShowReport()
     {
-        _navStats.Badge = _statsPage.WeakLanes;
+        _nav[(int)Page.Stats].Badge = _statsPage.WeakLanes;
         _matchesPage.Display(_statsPage.Full, _statsPage.Data);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (!_restarting && e.CloseReason == CloseReason.UserClosing && _session.ServerRunning)
+        if (!_restarting && e.CloseReason == CloseReason.UserClosing && !Offline && _session.ServerRunning)
         {
             if (_session.GameRunning)
             {
-                var answer = MessageBox.Show(this, "Deadlock ещё запущен. Если закрыть лаунчер, сервер тренировок выключится и тренировка прервётся.\n\nЗакрыть лаунчер?", "Deadlock Trainer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (answer != DialogResult.Yes)
+                var answer = Dialog.Ask(this, L.T("Закрыть лаунчер?", "Close the launcher?"), L.T("Deadlock ещё запущен. Если закрыть лаунчер, сервер тренировок выключится и тренировка прервётся.", "Deadlock is still running. Closing the launcher stops the training server and interrupts the training."), false, L.T("Закрыть", "Close"), L.T("Остаться", "Stay"));
+                if (answer != 0)
                 {
                     e.Cancel = true;
                     return;
@@ -297,40 +227,51 @@ public sealed class LauncherForm : Form
             _session.StopServer();
         }
 
+        if (!Offline) SaveWindow();
+        _menuKey.Dispose();
         _cancel.Cancel();
         _statsPage.Cancel();
         base.OnFormClosing(e);
     }
 
+    void SaveWindow()
+    {
+        var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        var unit = Theme.S(1000) / 1000f;
+        try
+        {
+            _settings.Save(nameof(LauncherSettings.WindowWidth), (long)MathF.Round(bounds.Width / unit));
+            _settings.Save(nameof(LauncherSettings.WindowHeight), (long)MathF.Round(bounds.Height / unit));
+            _settings.Save(nameof(LauncherSettings.WindowMaximized), WindowState == FormWindowState.Maximized);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log("Размер окна не сохранён: " + e.Message);
+        }
+    }
+
     void ShowPage(Page page)
     {
-        _train.Visible = page == Page.Train;
-        _statsPage.Visible = page == Page.Stats;
-        _matchesPage.Visible = page == Page.Matches;
-        _navTrain.Selected = page == Page.Train;
-        _navStats.Selected = page == Page.Stats;
-        _navMatches.Selected = page == Page.Matches;
-        _navResults.Selected = page == Page.Results;
-        _navSettings.Selected = page == Page.Settings;
         if (page == Page.Results) _resultsPage.Reload();
-        _resultsPage.Visible = page == Page.Results;
-        _settingsPage.Visible = page == Page.Settings;
+        var pages = Pages();
+        for (var i = 0; i < pages.Length; i++)
+        {
+            pages[i].Visible = i == (int)page;
+            _nav[i].Selected = i == (int)page;
+        }
     }
 
     async Task LaunchAsync(TrainingMode mode, string location = "")
     {
         if (_busy) return;
         _busy = true;
-        _session.Location = location.Length > 0 ? location : _settings.AimLocation;
-        _session.Target = _settings.AimTarget;
-        _session.Move = _settings.AimMove;
-        _session.Options = mode.Options == null ? Array.Empty<string>() : mode.Options.Select((o, i) => i == 0 && o.Choices.Any(c => c.Value == location) ? location : _settings.Option(mode, o)).ToArray();
-        foreach (var card in _cards) card.Selected = card.Mode == mode;
+        _session.Location = location;
+        _train.CanRun = false;
         try
         {
             if (!_settings.DeadlockFound && !AskDeadlockDir())
             {
-                SetStatus("Не указана папка Deadlock. Игра должна быть установлена в Steam.", Theme.Error);
+                SetStatus(L.T("Не указана папка Deadlock. Игра должна быть установлена в Steam.", "The Deadlock folder is not set. The game must be installed in Steam."), Theme.Error);
                 return;
             }
 
@@ -340,14 +281,14 @@ public sealed class LauncherForm : Form
             if (result == LaunchResult.GameWithoutPanels)
             {
                 Activate();
-                var answer = MessageBox.Show(this, "Deadlock запущен без панелей Deadworks: меню тренировки в игре не покажется, пока игру не перезапустить.\n\nПерезапустить Deadlock сейчас? Это около 30 секунд.\n\n«Нет» — зайти так и запускать тренировку командами в чате.", "Deadlock Trainer", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (answer == DialogResult.Cancel)
+                var answer = Dialog.Ask(this, L.T("Перезапустить Deadlock?", "Restart Deadlock?"), L.T("Игра запущена без панелей Deadworks: меню тренировки в ней не покажется, пока игру не перезапустить. Это около 30 секунд.", "The game was started without Deadworks panels: the training menu will not show until it is restarted. It takes about 30 seconds."), false, L.T("Перезапустить", "Restart"), L.T("Зайти без меню", "Join without the menu"), L.T("Отмена", "Cancel"));
+                if (answer is not (0 or 1))
                 {
-                    SetStatus("Запуск отменён.", Theme.Muted);
+                    SetStatus(L.T("Запуск отменён.", "Start cancelled."), Theme.Muted);
                     return;
                 }
 
-                if (answer == DialogResult.Yes)
+                if (answer == 0)
                 {
                     await _session.RestartGameAsync(mode, text => SetStatus(text, Theme.Muted), _cancel.Token);
                     result = LaunchResult.GameStarted;
@@ -361,11 +302,11 @@ public sealed class LauncherForm : Form
             if (result == LaunchResult.ConsoleFailed)
             {
                 Activate();
-                var answer = MessageBox.Show(this, "Не получилось зайти на сервер через консоль открытой игры.\n\nПерезапустить Deadlock сразу с заходом на сервер? Это около 30 секунд.", "Deadlock Trainer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (answer != DialogResult.Yes)
+                var answer = Dialog.Ask(this, L.T("Перезапустить Deadlock?", "Restart Deadlock?"), L.T("Не получилось зайти на сервер через консоль открытой игры. Можно перезапустить Deadlock сразу с заходом на сервер — это около 30 секунд.", "Could not join the server through the console of the open game. Deadlock can be restarted straight into the server — it takes about 30 seconds."), false, L.T("Перезапустить", "Restart"), L.T("Зайду сам", "I'll join myself"));
+                if (answer != 0)
                 {
                     Clipboard.SetText(_settings.ConnectCommand);
-                    SetStatus($"Зайди вручную: открой консоль игры и вставь {_settings.ConnectCommand} (скопировано). Меню «{mode.Title}» откроется само.", Theme.Gold);
+                    SetStatus(L.T($"Зайди вручную: открой консоль игры и вставь {_settings.ConnectCommand} (скопировано). Меню «{mode.Title}» откроется само.", $"Join by hand: open the game console and paste {_settings.ConnectCommand} (copied). The {mode.Title} menu will open by itself."), Theme.Gold);
                     return;
                 }
 
@@ -375,14 +316,14 @@ public sealed class LauncherForm : Form
 
             var how = result switch
             {
-                LaunchResult.JoinedThroughConsole => "Зашёл на сервер через консоль игры.",
-                LaunchResult.AlreadyOnServer => "Ты уже на сервере.",
-                _ => "Deadlock запускается и заходит на сервер.",
+                LaunchResult.JoinedThroughConsole => L.T("Зашёл на сервер через консоль игры.", "Joined the server through the game console."),
+                LaunchResult.AlreadyOnServer => L.T("Ты уже на сервере.", "You are already on the server."),
+                _ => L.T("Deadlock запускается и заходит на сервер.", "Deadlock is starting and joining the server."),
             };
             var next = GameInfoPatcher.BootstrapInstalled(_settings.DeadlockDir)
-                ? $"Выбери героя — меню «{mode.Title}» откроется само."
-                : $"Клиента Deadworks нет, меню в игре не покажется: выбери героя и напиши в чат {ChatHint}.";
-            SetStatus($"{how} {next} Сервер выключится после выхода из игры.", Theme.Gold);
+                ? L.T($"Выбери героя — меню «{mode.Title}» откроется само. Клавиша {_settings.MenuKey} открывает его снова, лаунчер не закрывай.", $"Pick a hero — the {mode.Title} menu opens by itself. The {_settings.MenuKey} key opens it again; keep the launcher running.")
+                : L.T("Клиента Deadworks нет, меню в игре не покажется: выбери героя — команды придут в чат.", "There is no Deadworks client, so the in-game menu will not show: pick a hero and the commands will come in chat.");
+            SetStatus($"{how} {next}", Theme.Gold);
             if (result != LaunchResult.AlreadyOnServer || WindowState != FormWindowState.Minimized) WindowState = FormWindowState.Minimized;
         }
         catch (OperationCanceledException)
@@ -395,6 +336,7 @@ public sealed class LauncherForm : Form
         finally
         {
             _busy = false;
+            _train.CanRun = true;
             RefreshState();
         }
     }
@@ -423,7 +365,7 @@ public sealed class LauncherForm : Form
         if (_busy || _selfRelease == null) return;
         if (_session.ServerRunning)
         {
-            SetStatus("Сначала выключи сервер, потом обновляй лаунчер.", Theme.Error);
+            SetStatus(L.T("Сначала выключи сервер, потом обновляй лаунчер.", "Stop the server first, then update the launcher."), Theme.Error);
             return;
         }
 
@@ -432,7 +374,7 @@ public sealed class LauncherForm : Form
         try
         {
             await SelfUpdate.ApplyAsync(_selfRelease, text => SetStatus(text, Theme.Muted), _cancel.Token);
-            SetStatus($"Обновление {_selfRelease.Tag} установлено, перезапускаюсь…", Theme.Gold);
+            SetStatus(L.T($"Обновление {_selfRelease.Tag} установлено, перезапускаюсь…", $"Update {_selfRelease.Tag} installed, restarting…"), Theme.Gold);
             SelfUpdate.Restart();
             _restarting = true;
             Close();
@@ -442,7 +384,7 @@ public sealed class LauncherForm : Form
         }
         catch (Exception e)
         {
-            SetStatus("Обновление не установлено: " + e.Message, Theme.Error);
+            SetStatus(L.T("Обновление не установлено: ", "Update not installed: ") + e.Message, Theme.Error);
         }
         finally
         {
@@ -456,22 +398,23 @@ public sealed class LauncherForm : Form
         if (_busy || _deadworksRelease == null) return;
         if (_session.ServerRunning)
         {
-            SetStatus("Сначала выключи сервер, потом обновляй Deadworks.", Theme.Error);
+            SetStatus(L.T("Сначала выключи сервер, потом обновляй Deadworks.", "Stop the server first, then update Deadworks."), Theme.Error);
             return;
         }
 
         var known = _install.DeadworksTag.Length > 0;
         var question = known
-            ? $"Обновить Deadworks с {_install.DeadworksTag} до {_deadworksRelease.Tag}?"
-            : $"Версия установленного Deadworks неизвестна: его ставил не этот лаунчер.\n\nПоставить Deadworks {_deadworksRelease.Tag} поверх?";
-        if (MessageBox.Show(this, question + $"\n\nФайлы сервера в папке игры будут заменены:\n{_settings.ServerDir}", "Deadlock Trainer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            ? L.T($"Сейчас стоит {_install.DeadworksTag}, доступна {_deadworksRelease.Tag}.", $"{_install.DeadworksTag} is installed, {_deadworksRelease.Tag} is available.")
+            : L.T($"Версия установленного Deadworks неизвестна: его ставил не этот лаунчер. Версия {_deadworksRelease.Tag} встанет поверх.", $"The installed Deadworks version is unknown: this launcher did not install it. {_deadworksRelease.Tag} will be installed over it.");
+        var files = L.T("Файлы сервера в папке игры будут заменены:", "Server files in the game folder will be replaced:");
+        if (Dialog.Ask(this, L.T("Обновить Deadworks?", "Update Deadworks?"), $"{question}\n\n{files}\n{_settings.ServerDir}", false, L.T("Обновить", "Update"), L.T("Не сейчас", "Not now")) != 0) return;
 
         _busy = true;
         RefreshState();
         try
         {
             await _install.InstallDeadworksAsync(_deadworksRelease, text => SetStatus(text, Theme.Muted), _cancel.Token);
-            SetStatus($"Deadworks {_deadworksRelease.Tag} установлен.", Theme.Gold);
+            SetStatus(L.T($"Deadworks {_deadworksRelease.Tag} установлен.", $"Deadworks {_deadworksRelease.Tag} installed."), Theme.Gold);
             _deadworksRelease = null;
         }
         catch (OperationCanceledException)
@@ -479,7 +422,7 @@ public sealed class LauncherForm : Form
         }
         catch (Exception e)
         {
-            SetStatus("Deadworks не обновлён: " + e.Message, Theme.Error);
+            SetStatus(L.T("Deadworks не обновлён: ", "Deadworks not updated: ") + e.Message, Theme.Error);
         }
         finally
         {
@@ -493,22 +436,24 @@ public sealed class LauncherForm : Form
         if (_busy) return;
         if (_session.ServerRunning || _session.GameRunning)
         {
-            SetStatus("Сначала закрой игру и выключи сервер.", Theme.Error);
+            SetStatus(L.T("Сначала закрой игру и выключи сервер.", "Close the game and stop the server first."), Theme.Error);
             return;
         }
 
-        var answer = MessageBox.Show(this, $"Убрать из папки игры всё, что поставил этот лаунчер: сервер Deadworks, плагин тренажёра и блок в gameinfo.gi?\n\n{_settings.DeadlockDir}\n\nРезультаты тренировок и сам лаунчер останутся.", "Deadlock Trainer", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-        if (answer != DialogResult.Yes) return;
+        var text = L.T(
+            $"Из папки игры уйдёт всё, что поставил этот лаунчер: сервер Deadworks, плагин тренажёра и блок в gameinfo.gi.\n\n{_settings.DeadlockDir}\n\nРезультаты тренировок и сам лаунчер останутся.",
+            $"Everything this launcher put into the game folder will be removed: the Deadworks server, the trainer plugin and the gameinfo.gi block.\n\n{_settings.DeadlockDir}\n\nTraining results and the launcher itself will stay.");
+        if (Dialog.Ask(this, L.T("Удалить тренажёр из игры?", "Remove the trainer from the game?"), text, true, L.T("Удалить", "Remove"), L.T("Отмена", "Cancel")) != 0) return;
 
         try
         {
             var removed = _install.Uninstall();
             foreach (var item in removed) LauncherLog.Line(_settings, "Удалено: " + item);
-            SetStatus($"Из папки игры убрано файлов: {removed.Count}. Список — в журнале лаунчера.", Theme.Muted);
+            SetStatus(L.T($"Из папки игры убрано файлов: {removed.Count}. Список — в журнале лаунчера.", $"Files removed from the game folder: {removed.Count}. The list is in the launcher log."), Theme.Muted);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            SetStatus("Удаление не закончено: " + e.Message, Theme.Error);
+            SetStatus(L.T("Удаление не закончено: ", "Removal not finished: ") + e.Message, Theme.Error);
         }
         RefreshState();
     }
@@ -516,15 +461,17 @@ public sealed class LauncherForm : Form
     bool ConfirmDeadworks(ReleaseInfo release)
     {
         Activate();
-        var answer = MessageBox.Show(this, $"В папке игры нет сервера Deadworks — без него тренировки не запускаются.\n\nСкачать Deadworks {release.Tag} с GitHub и распаковать в папку игры?\n{_settings.DeadlockDir}", "Deadlock Trainer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (answer == DialogResult.Yes) return true;
-        SetStatus("Запуск отменён: сервер Deadworks не установлен.", Theme.Muted);
+        var text = L.T(
+            $"В папке игры нет сервера Deadworks — без него тренировки не запускаются. Лаунчер скачает его с GitHub и распакует в папку игры:\n\n{_settings.DeadlockDir}",
+            $"There is no Deadworks server in the game folder, and trainings do not start without it. The launcher will download it from GitHub and unpack it into the game folder:\n\n{_settings.DeadlockDir}");
+        if (Dialog.Ask(this, L.T($"Скачать Deadworks {release.Tag}?", $"Download Deadworks {release.Tag}?"), text, false, L.T("Скачать", "Download"), L.T("Отмена", "Cancel")) == 0) return true;
+        SetStatus(L.T("Запуск отменён: сервер Deadworks не установлен.", "Start cancelled: the Deadworks server is not installed."), Theme.Muted);
         return false;
     }
 
     bool AskDeadlockDir()
     {
-        using var dialog = new FolderBrowserDialog { Description = "Укажи папку Deadlock (…\\steamapps\\common\\Deadlock)", UseDescriptionForTitle = true };
+        using var dialog = new FolderBrowserDialog { Description = L.T("Укажи папку Deadlock (…\\steamapps\\common\\Deadlock)", "Choose the Deadlock folder (…\\steamapps\\common\\Deadlock)"), UseDescriptionForTitle = true };
         while (dialog.ShowDialog(this) == DialogResult.OK)
         {
             if (SteamLocator.IsDeadlockDir(dialog.SelectedPath))
@@ -533,22 +480,9 @@ public sealed class LauncherForm : Form
                 _install.Reload();
                 return true;
             }
-            MessageBox.Show(this, "В этой папке нет game\\citadel\\gameinfo.gi — это не папка Deadlock.", "Deadlock Trainer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Dialog.Ask(this, L.T("Это не папка Deadlock", "This is not the Deadlock folder"), L.T("В ней нет файла game\\citadel\\gameinfo.gi.", "It has no game\\citadel\\gameinfo.gi file."), false, L.T("Выбрать другую", "Choose another"));
         }
         return false;
-    }
-
-    void AddFooterLink(LinkLabel link, Color color, Action click)
-    {
-        link.AutoSize = true;
-        link.LinkColor = color;
-        link.ActiveLinkColor = Theme.Text;
-        link.VisitedLinkColor = color;
-        link.LinkBehavior = LinkBehavior.HoverUnderline;
-        link.Margin = new Padding(0, 0, Theme.S(14), 0);
-        link.Visible = false;
-        link.LinkClicked += (_, _) => click();
-        _footer.Controls.Add(link);
     }
 
     void OpenLink(string url)
@@ -559,14 +493,14 @@ public sealed class LauncherForm : Form
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            SetStatus("Не получилось открыть ссылку: " + url, Theme.Error);
+            SetStatus(L.T("Не получилось открыть ссылку: ", "Could not open the link: ") + url, Theme.Error);
         }
     }
 
     void StopServer()
     {
         _session.StopServer();
-        SetStatus("Сервер выключен.", Theme.Muted);
+        SetStatus(L.T("Сервер выключен.", "Server stopped."), Theme.Muted);
         RefreshState();
     }
 
@@ -576,14 +510,14 @@ public sealed class LauncherForm : Form
         switch (_session.Tick())
         {
             case SessionEvent.GameClosedServerStopped:
-                SetStatus("Игра закрыта, сервер выключен.", Theme.Muted);
+                SetStatus(L.T("Игра закрыта, сервер выключен.", "The game is closed, the server is stopped."), Theme.Muted);
                 if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
                 break;
             case SessionEvent.GameClosed:
-                SetStatus("Игра закрыта. Сервер ещё работает.", Theme.Muted);
+                SetStatus(L.T("Игра закрыта. Сервер ещё работает.", "The game is closed. The server is still running."), Theme.Muted);
                 break;
             case SessionEvent.ServerLost:
-                SetStatus("Сервер закрылся.", Theme.Error);
+                SetStatus(L.T("Сервер закрылся.", "The server has closed."), Theme.Error);
                 break;
         }
         RefreshState();
@@ -594,27 +528,90 @@ public sealed class LauncherForm : Form
         var server = _session.ServerRunning;
         _stop.Visible = server;
         _stop.Enabled = !_busy;
-        _server.Text = server ? "●  Сервер работает" : "●  Сервер выключен";
+        _server.Text = server ? L.T("●  Сервер работает", "●  Server running") : L.T("●  Сервер выключен", "●  Server stopped");
         _server.ForeColor = server ? Theme.AccentHover : Theme.Muted;
+        _version.Location = new Point(Theme.S(20), (server ? _stop.Bottom + Theme.S(6) : _server.Bottom) + Theme.S(2));
 
-        _updateLink.Text = _selfRelease == null ? "" : $"Обновить до {_selfRelease.Tag}";
-        _updateLink.Visible = _selfRelease != null;
-        _deadworksLink.Text = _deadworksRelease == null ? "" : _install.DeadworksTag.Length > 0 ? $"Обновить Deadworks до {_deadworksRelease.Tag}" : $"Deadworks: поставить {_deadworksRelease.Tag}";
-        _deadworksLink.Visible = _deadworksRelease != null;
-        _clientLink.Visible = _settings.DeadlockFound && !GameInfoPatcher.BootstrapInstalled(_settings.DeadlockDir);
-        _removeLink.Visible = _install.AnythingInstalled;
-        if (_status.Text.Length == 0) SetStatus(server ? "Сервер уже работает." : "Сервер выключен. «Запустить» поднимет сервер и игру.", Theme.Muted);
+        _updateLink.Text = _selfRelease == null ? "" : L.T("Обновить до ", "Update to ") + _selfRelease.Tag;
+        _updateLink.Shown = _selfRelease != null;
+        _deadworksLink.Text = _deadworksRelease == null ? "" : (_install.DeadworksTag.Length > 0 ? L.T("Обновить Deadworks до ", "Update Deadworks to ") : L.T("Deadworks: поставить ", "Deadworks: install ")) + _deadworksRelease.Tag;
+        _deadworksLink.Shown = _deadworksRelease != null;
+        _clientLink.Shown = _settings.DeadlockFound && !GameInfoPatcher.BootstrapInstalled(_settings.DeadlockDir);
+        _removeLink.Shown = _install.AnythingInstalled;
+        _train.PlaceLinks();
+        if (_train.Status.Length == 0) SetStatus(server ? L.T("Сервер уже работает.", "The server is already running.") : L.T("Сервер выключен. «Запустить» поднимет сервер и игру.", "The server is stopped. Start brings up the server and the game."), Theme.Muted);
     }
 
     void SetStatus(string text, Color color)
     {
-        _status.ForeColor = color;
-        if (_status.Text != text) Log(text);
-        _status.Text = text;
+        if (_train.Status != text) Log(text);
+        _train.SetStatus(text, color);
     }
 
     void Log(string text)
     {
         LauncherLog.Line(_settings, text);
+    }
+}
+
+sealed class TrainPage : PageBase
+{
+    readonly List<ModeCard> _cards = new();
+    readonly TextLink[] _links;
+    readonly Label _status = new() { UseMnemonic = false, ForeColor = Theme.Muted, Font = Ui.Text };
+
+    public TrainPage(Action<TrainingMode> run, TextLink[] links) : base(L.T("Тренировки", "Trainings"))
+    {
+        _links = links;
+        Subtitle(L.T("Настройки тренировки — в меню, которое откроется в игре", "Training options are in the menu that opens in the game"));
+        foreach (var mode in TrainingMode.All)
+        {
+            var card = new ModeCard(mode, run);
+            _cards.Add(card);
+            Controls.Add(card);
+        }
+        Controls.Add(_status);
+        Controls.AddRange(links);
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool CanRun
+    {
+        set
+        {
+            foreach (var card in _cards)
+                if (card.Mode.Available) card.CanRun = value;
+        }
+    }
+
+    public string Status => _status.Text;
+
+    public void SetStatus(string text, Color color)
+    {
+        _status.ForeColor = color;
+        _status.Text = text;
+    }
+
+    public void PlaceLinks()
+    {
+        var left = Pad;
+        foreach (var link in _links)
+        {
+            if (!link.Shown) continue;
+            link.Location = new Point(left, Height - Theme.S(30));
+            left = link.Right + Theme.S(16);
+        }
+    }
+
+    protected override void Place()
+    {
+        var top = Top1;
+        foreach (var card in _cards)
+        {
+            card.SetBounds(Pad, top, Inner, card.Height);
+            top = card.Bottom + Theme.S(10);
+        }
+        _status.SetBounds(Pad, top + Theme.S(6), Inner, Theme.S(44));
+        PlaceLinks();
     }
 }

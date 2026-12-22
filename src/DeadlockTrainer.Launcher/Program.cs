@@ -18,6 +18,7 @@ static class Program
 
         SelfUpdate.CleanupOld();
         var settings = LauncherSettings.Load();
+        L.Use(ArgumentAfter(args, "--lang"), ArgumentAfter(args, "--names"));
 
         if (args.Contains("--setup")) return Headless(settings, "setup", () => SetupAsync(settings));
         if (args.Contains("--uninstall")) return Headless(settings, "uninstall", () => UninstallAsync(settings));
@@ -42,7 +43,15 @@ static class Program
             return Capture(advice == null ? SurvivalForm.Overall(settings, report) : SurvivalForm.ForLane(settings, advice, report.SnapshotSeconds), itemsShot);
         }
 
+        var dialogShot = ArgumentAfter(args, "--screenshot-dialog");
+        if (dialogShot != null) return Capture(Dialog.Sample("Перезапустить Deadlock?", "Игра запущена без панелей Deadworks: меню тренировки в ней не покажется, пока игру не перезапустить. Это около 30 секунд.", args.Contains("--danger"), "Перезапустить", "Зайти без меню", "Отмена"), dialogShot);
+
         var form = new LauncherForm(settings);
+        if (args.Any(a => a.StartsWith("--screenshot", StringComparison.Ordinal)))
+        {
+            var size = (ArgumentAfter(args, "--size") ?? "").Split('x');
+            form.Size = size.Length == 2 && int.TryParse(size[0], out var width) && int.TryParse(size[1], out var height) ? new Size(Theme.S(width), Theme.S(height)) : form.MinimumSize;
+        }
 
         var statsShot = ArgumentAfter(args, "--screenshot-stats");
         if (statsShot != null)
@@ -109,11 +118,35 @@ static class Program
             prepare();
             Application.DoEvents();
         }
-        using var bitmap = new Bitmap(form.Width, form.Height);
-        form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
-        bitmap.Save(path, ImageFormat.Png);
+        var settled = Environment.TickCount64 + 600;
+        while (Environment.TickCount64 < settled)
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+        }
+        using var client = Native.Picture(form);
+        client.Save(path, ImageFormat.Png);
+        if (Environment.GetCommandLineArgs().Contains("--with-list") && VisiblePicker(form) is { } picker)
+        {
+            using var list = picker.CreateList();
+            list.Show(new Point(-3000, -3000));
+            Application.DoEvents();
+            using var picture = Native.Picture(list);
+            picture.Save(Path.ChangeExtension(path, ".list.png"), ImageFormat.Png);
+        }
         form.Dispose();
         return 0;
+    }
+
+    static Picker? VisiblePicker(Control parent)
+    {
+        foreach (Control control in parent.Controls)
+        {
+            if (!control.Visible) continue;
+            if (control is Picker picker) return picker;
+            if (VisiblePicker(control) is { } inner) return inner;
+        }
+        return null;
     }
 
     static async Task StatsAsync(LauncherSettings settings)
@@ -131,6 +164,8 @@ static class Program
         foreach (var killer in report.Killers)
             Line($"убийца {killer.Hero}: {killer.Percent:0.0}% в {killer.Matches} матчах; {string.Join(", ", killer.Kinds.Select(k => $"{k.Title} {k.Percent:0}%"))} → {string.Join(", ", killer.Items.Select(i => $"{i.Name} ({i.Cost}; +{i.Value:0.0})"))}");
         Line($"покупки: матчей с покупками {report.MatchList.Count(m => m.Bought.Count > 0)}, всего покупок {report.MatchList.Sum(m => m.Bought.Count)}, советов «куплен» {report.MatchList.Sum(m => m.Items.Count(i => i.Have))} из {report.MatchList.Sum(m => m.Items.Count)}; " + string.Join("; ", report.DeathItems.Select(i => $"{i.Name}: {i.Owned}")));
+        var advised = report.MatchList.Where(m => m.Lineup).SelectMany(m => m.Items.Select(i => i.Name)).GroupBy(n => n).OrderByDescending(g => g.Count()).ToList();
+        Line($"советы под состав: матчей {report.MatchList.Count(m => m.Lineup)}, разных предметов {advised.Count}; чаще всего: " + string.Join(", ", advised.Take(8).Select(g => $"{g.Key} {g.Count()}")));
         Line($"матчей в списке {report.MatchList.Count}, с предметами {report.MatchList.Count(m => m.Items.Count > 0)}, картинок героев {report.MatchList.Select(m => m.HeroId).Distinct().Count(id => File.Exists(Pictures.PathOf(settings.DataDir, Pictures.Heroes, id.ToString())))}");
         if (report.Note.Length > 0) Line(report.Note);
     }

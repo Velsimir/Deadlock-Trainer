@@ -103,7 +103,7 @@ public sealed class LaneDrill : TimedDrill
 
     protected override void Prepare(CCitadelPlayerPawn pawn)
     {
-        var location = AimCatalog.FindLocation(Setup["lane"]) ?? throw new CommandException("Линии: yellow, blue, green");
+        var location = AimCatalog.FindLocation(Setup["lane"]) ?? throw new CommandException(L.T("Линии: yellow, blue, green", "Lanes: yellow, blue, green"));
         _centre = location.Center;
         _enemyTeam = PlayerTeam == 2 ? 3 : 2;
 
@@ -118,7 +118,7 @@ public sealed class LaneDrill : TimedDrill
 
         _botPost = Ground(_centre + _toEnemy * _lane.BotBack);
         var hero = Enum.TryParse<Heroes>(_lane.BotHero, true, out var parsed) ? parsed : Heroes.Haze;
-        var bot = Bots.Add(hero, _enemyTeam, _botPost, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("Не удалось создать бота-соперника");
+        var bot = Bots.Add(hero, _enemyTeam, _botPost, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException(L.T("Не удалось создать бота-соперника", "Could not create the enemy bot"));
         bot.Teleport(position: _botPost, velocity: Vector3.Zero);
         _bot = bot;
         _botIndex = bot.EntityIndex;
@@ -224,7 +224,7 @@ public sealed class LaneDrill : TimedDrill
             _deaths++;
             pawn.Health = max;
             pawn.TeleportWithView(_start, new Vector3(0f, YawOf(_toEnemy), 0f));
-            Flash(false, "ТЕБЯ УБИЛИ — возврат к вышке");
+            Flash(false, L.T("ТЕБЯ УБИЛИ — возврат к вышке", "YOU DIED — back to the tower"));
         }
 
         HealFull(_bot);
@@ -283,7 +283,7 @@ public sealed class LaneDrill : TimedDrill
                     if (orb is { PlayerShot: true })
                     {
                         _securedByShot++;
-                        Flash(true, "СФЕРА ВЗЯТА");
+                        Flash(true, L.T("СФЕРА ВЗЯТА", "ORB SECURED"));
                     }
                     else
                     {
@@ -302,13 +302,13 @@ public sealed class LaneDrill : TimedDrill
                 {
                     _souls += args.Amount;
                     _denies++;
-                    Flash(true, "ДЕНАЙ");
+                    Flash(true, L.T("ДЕНАЙ", "DENIED"));
                     if (Oldest(PlayerTeam) is { } denied) Resolve(denied, now);
                 }
                 else
                 {
                     _deniedFromMe++;
-                    Flash(false, "СФЕРУ ОТНЯЛИ");
+                    Flash(false, L.T("СФЕРУ ОТНЯЛИ", "ORB LOST"));
                     if (Oldest(_enemyTeam) is { } taken) Resolve(taken, now);
                 }
                 break;
@@ -385,7 +385,7 @@ public sealed class LaneDrill : TimedDrill
 
     protected override string StatsLine()
     {
-        return $"Добито {_lastHits} | сферы {_securedByShot}/{_enemyDeaths} | денаи {_denies}/{_myDeaths} | отнято {_deniedFromMe}";
+        return L.T($"Добито {_lastHits} | сферы {_securedByShot}/{_enemyDeaths} | денаи {_denies}/{_myDeaths} | отнято {_deniedFromMe}", $"Last hits {_lastHits} | orbs {_securedByShot}/{_enemyDeaths} | denies {_denies}/{_myDeaths} | lost {_deniedFromMe}");
     }
 
     protected override IReadOnlyList<(string Label, string Value)> Rows()

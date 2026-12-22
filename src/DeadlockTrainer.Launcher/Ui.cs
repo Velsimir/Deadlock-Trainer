@@ -5,8 +5,9 @@ namespace DeadlockTrainer.Launcher;
 
 public static class Ui
 {
-    public const TextFormatFlags Plain = TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
-    public const TextFormatFlags Wrap = TextFormatFlags.NoPadding | TextFormatFlags.WordBreak;
+    public const TextFormatFlags Raw = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+    public const TextFormatFlags Plain = Raw | TextFormatFlags.EndEllipsis;
+    public const TextFormatFlags Wrap = Raw | TextFormatFlags.WordBreak;
 
     public static readonly Font Title = new("Segoe UI Semibold", 20f);
     public static readonly Font Heading = new("Segoe UI Semibold", 14f);
@@ -47,12 +48,14 @@ public static class Ui
 
     public static string Matches(int count)
     {
+        if (L.English) return count == 1 ? "1 match" : $"{count} matches";
         var tail = count % 100 is >= 11 and <= 14 ? 5 : count % 10;
         return tail == 1 ? $"{count} матч" : tail is >= 2 and <= 4 ? $"{count} матча" : $"{count} матчей";
     }
 
     public static string InMatches(int count)
     {
+        if (L.English) return "in " + Matches(count);
         return count % 10 == 1 && count % 100 != 11 ? $"в {count} матче" : $"в {count} матчах";
     }
 
@@ -91,26 +94,34 @@ public static class Ui
     public static void Card(Graphics g, Rectangle bounds, Color fill)
     {
         using var brush = new SolidBrush(fill);
-        using var path = Round(bounds, Theme.S(6));
+        using var path = Round(bounds, Theme.Radius);
         g.FillPath(brush, path);
     }
 
-    public static Button Flat(string text, Color back, Color hover, Color fore, Font? font = null)
+    public static FlatButton Flat(string text, Color fill, Color hover, Color fore, Font? font = null)
     {
-        var button = new Button
+        return new FlatButton(text, fill, hover, fore, font ?? Text);
+    }
+
+    public static ToolTip Tips()
+    {
+        const TextFormatFlags flags = Raw | TextFormatFlags.WordBreak;
+        var limit = Theme.S(360);
+        var tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300, OwnerDraw = true, BackColor = Theme.CardHover, ForeColor = Theme.Text };
+        tips.Popup += (_, e) =>
         {
-            Text = text,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = back,
-            ForeColor = fore,
-            Font = font ?? Text,
-            Cursor = Cursors.Hand,
-            UseVisualStyleBackColor = false,
+            var size = TextRenderer.MeasureText(tips.GetToolTip(e.AssociatedControl), Small, new Size(limit, int.MaxValue), flags);
+            e.ToolTipSize = size + new Size(Theme.S(20), Theme.S(14));
         };
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = hover;
-        button.FlatAppearance.MouseDownBackColor = back;
-        return button;
+        tips.Draw += (_, e) =>
+        {
+            using var back = new SolidBrush(Theme.CardHover);
+            using var pen = new Pen(Theme.Border);
+            e.Graphics.FillRectangle(back, e.Bounds);
+            e.Graphics.DrawRectangle(pen, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Small, Rectangle.Inflate(e.Bounds, -Theme.S(10), -Theme.S(7)), Theme.Text, flags);
+        };
+        return tips;
     }
 
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
@@ -137,82 +148,5 @@ public static class Ui
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
         }
-    }
-}
-
-public sealed class NavButton : Control
-{
-    static readonly Font NavFont = new("Segoe UI", 12f);
-    static readonly Font BadgeFont = new("Segoe UI Semibold", 8.5f);
-
-    bool _selected;
-    bool _hover;
-    int _badge;
-
-    public NavButton(string text)
-    {
-        Text = text;
-        Cursor = Cursors.Hand;
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
-    }
-
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public bool Selected
-    {
-        get => _selected;
-        set
-        {
-            _selected = value;
-            Invalidate();
-        }
-    }
-
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public int Badge
-    {
-        get => _badge;
-        set
-        {
-            _badge = value;
-            Invalidate();
-        }
-    }
-
-    protected override void OnMouseEnter(EventArgs e)
-    {
-        _hover = true;
-        Invalidate();
-        base.OnMouseEnter(e);
-    }
-
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        _hover = false;
-        Invalidate();
-        base.OnMouseLeave(e);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Side);
-        if (_selected || _hover) Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), _selected ? Theme.Card : Theme.CardDisabled);
-        if (_selected)
-        {
-            using var gold = new SolidBrush(Theme.Gold);
-            g.FillRectangle(gold, 0, Theme.S(6), Theme.S(3), Height - Theme.S(12));
-        }
-
-        TextRenderer.DrawText(g, Text, NavFont, new Rectangle(Theme.S(14), 0, Width - Theme.S(50), Height), _selected ? Theme.Text : Theme.Muted, Ui.Plain | TextFormatFlags.VerticalCenter);
-        if (_badge <= 0) return;
-
-        var size = Theme.S(20);
-        var bounds = new Rectangle(Width - size - Theme.S(12), (Height - size) / 2, size, size);
-        using (var brush = new SolidBrush(Theme.Error))
-            g.FillEllipse(brush, bounds);
-        TextRenderer.DrawText(g, _badge.ToString(), BadgeFont, bounds, Theme.Side, TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }

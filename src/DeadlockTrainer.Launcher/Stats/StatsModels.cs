@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DeadlockTrainer.Launcher;
 
 public sealed class LaneSide
@@ -23,6 +25,12 @@ public sealed class BoughtItem
     public long ItemId { get; set; }
     public int Time { get; set; }
     public int Sold { get; set; }
+}
+
+public sealed class AllyRecord
+{
+    public int HeroId { get; set; }
+    public Dictionary<long, int> Bought { get; set; } = new();
 }
 
 public sealed record MatchFilter(int HeroId = 0, int Lane = 0, int Mode = 0, int Result = 0)
@@ -64,6 +72,11 @@ public sealed class MatchRecord
     public LaneSide? Rivals { get; set; }
     public List<LethalSource> Lethal { get; set; } = new();
     public List<BoughtItem> Bought { get; set; } = new();
+    public List<int> Enemies { get; set; } = new();
+    public List<AllyRecord> Allies { get; set; } = new();
+
+    [JsonIgnore]
+    public bool Complete => Details && Enemies.Count > 0;
 }
 
 public sealed class WinRate
@@ -114,6 +127,8 @@ public sealed class DefenseItem
     public string Description { get; set; } = "";
     public string Against { get; set; } = "";
     public string Note { get; set; } = "";
+    public string Ally { get; set; } = "";
+    public string Short { get; set; } = "";
     public string Owned { get; set; } = "";
     public bool Have { get; set; }
 }
@@ -160,6 +175,7 @@ public sealed class KillerReport
     public List<KindShare> Kinds { get; set; } = new();
     public List<DeathCause> Causes { get; set; } = new();
     public List<DefenseItem> Items { get; set; } = new();
+    public string Correct { get; set; } = "";
 }
 
 public sealed class MatchReport
@@ -180,9 +196,12 @@ public sealed class MatchReport
     public LaneSide? Me { get; set; }
     public LaneSide? Rivals { get; set; }
     public List<KillerShare> Killers { get; set; } = new();
+    public List<KillerReport> Enemies { get; set; } = new();
     public List<KindShare> Kinds { get; set; } = new();
     public List<DeathCause> Causes { get; set; } = new();
     public List<DefenseItem> Items { get; set; } = new();
+    public string Correct { get; set; } = "";
+    public bool Lineup { get; set; }
     public List<BoughtReport> Bought { get; set; } = new();
 }
 
@@ -198,7 +217,7 @@ public sealed class StatsReport
 {
     public const string FileName = "match-stats.json";
 
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
 
     public int Version { get; set; } = CurrentVersion;
     public DateTime BuiltUtc { get; set; }
@@ -226,4 +245,9 @@ public sealed class StatsReport
     public List<KillerReport> Killers { get; set; } = new();
     public List<MatchReport> MatchList { get; set; } = new();
     public string Note { get; set; } = "";
+    public string Language { get; set; } = "";
+
+    public static string CurrentLanguage => L.Key + "|" + L.NamesKey;
+
+    public bool InCurrentLanguage => (Language.Length == 0 ? L.RussianKey + "|" + L.RussianNames : Language) == CurrentLanguage;
 }

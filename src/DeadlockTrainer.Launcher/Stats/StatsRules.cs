@@ -18,7 +18,6 @@ public sealed class StatsRules
     public static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public string ApiBase { get; set; } = "https://api.deadlock-api.com";
-    public string Language { get; set; } = "russian";
     public int MatchCount { get; set; } = 50;
     public int SnapshotSeconds { get; set; } = 540;
     public int MinLaneMatches { get; set; } = 5;
@@ -34,6 +33,12 @@ public sealed class StatsRules
     public double CounterMinGrowth { get; set; } = 1.0;
     public double CounterMinRatio { get; set; } = 1.1;
     public int CounterMinBadge { get; set; }
+    public int MatchItems { get; set; } = 5;
+    public int MissedItems { get; set; } = 5;
+    public double LineupMinGrowth { get; set; } = 1.0;
+    public double LineupMinRatio { get; set; } = 1.1;
+    public double LineupEvenShare { get; set; } = 0.5;
+    public double TeamItemWeight { get; set; } = 0.5;
     public double AutoRefreshHours { get; set; } = 3;
     public string MovementLink { get; set; } = "https://hyperline.gg/movement";
 
@@ -50,6 +55,16 @@ public sealed class StatsRules
         [DamageKind.Spirit] = ["TechResist"],
         [DamageKind.Melee] = ["MeleeResistPercent"],
     };
+
+    public string[] TeamItems { get; set; } =
+    [
+        "upgrade_healbane", "upgrade_toxic_bullets", "upgrade_inhibitor", "upgrade_banshee_slugs",
+        "upgrade_headshot_booster2", "upgrade_bullet_resist_shredder", "upgrade_magic_vulnerability", "upgrade_tech_defense_shredders",
+        "upgrade_spirit_sap", "upgrade_withering_whip", "upgrade_greater_withering_whip", "upgrade_suppressor",
+        "upgrade_containment", "upgrade_target_stun", "upgrade_targeted_silence", "upgrade_focus_lens", "upgrade_glitch",
+        "upgrade_dps_aura", "upgrade_bullet_armor_reduction_aura", "upgrade_health_nova", "upgrade_rescue_beam",
+        "upgrade_guardian_ward", "upgrade_divine_barrier", "upgrade_discord",
+    ];
 
     public Dictionary<string, string[]> DefenseOverride { get; set; } = new();
 
@@ -74,7 +89,7 @@ public sealed class StatsRules
 
     public string LaneName(int lane)
     {
-        return Lanes.TryGetValue(lane.ToString(), out var rule) && rule.Name.Length > 0 ? rule.Name : $"Линия {lane}";
+        return Lanes.TryGetValue(lane.ToString(), out var rule) && rule.Name.Length > 0 ? L.Stored(rule.Name) : L.T($"Линия {lane}", $"Lane {lane}");
     }
 
     public string LaneMovementLink(int lane)
@@ -87,7 +102,7 @@ public sealed class StatsRules
         return Lanes.TryGetValue(lane.ToString(), out var rule) ? rule.AimLocation : "";
     }
 
-    public string Signature => Language + "|" + string.Join(";", DefenseProperties.OrderBy(p => p.Key).Select(p => p.Key + "=" + string.Join(",", p.Value)));
+    public string Signature => L.NamesKey + "|" + string.Join(";", DefenseProperties.OrderBy(p => p.Key).Select(p => p.Key + "=" + string.Join(",", p.Value)));
 }
 
 public static class DamageKind
@@ -100,9 +115,9 @@ public static class DamageKind
     {
         return kind switch
         {
-            Bullet => "пули",
-            Melee => "ближний бой",
-            _ => "способности и предметы",
+            Bullet => L.T("пули", "bullets"),
+            Melee => L.T("ближний бой", "melee"),
+            _ => L.T("способности и предметы", "abilities and items"),
         };
     }
 
@@ -110,9 +125,9 @@ public static class DamageKind
     {
         return kind switch
         {
-            Bullet => "Против пуль",
-            Melee => "Против ближнего боя",
-            _ => "Против способностей",
+            Bullet => L.T("Против пуль", "Against bullets"),
+            Melee => L.T("Против ближнего боя", "Against melee"),
+            _ => L.T("Против способностей", "Against abilities"),
         };
     }
 }

@@ -15,8 +15,8 @@ public sealed class ComboDrill : TimedDrill
         public readonly List<string> Casts = new();
     }
 
-    const string HeavyLabel = "сильный удар";
-    const string LightLabel = "удар";
+    static string HeavyLabel => L.T("сильный удар", "heavy melee");
+    static string LightLabel => L.T("удар", "melee");
     const float KillShare = 0.12f;
     const int StandInCycleMs = 6000;
     const int StandInGapMs = 700;
@@ -70,7 +70,7 @@ public sealed class ComboDrill : TimedDrill
         Place(pawn, _spot, spot.Yaw);
 
         _botPost = _spot + forward * _combo.BotDistance;
-        var bot = Bots.Add(_target.Hero, PlayerTeam == 2 ? 3 : 2, _botPost, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException($"Не удалось создать бота: {_target.Name}");
+        var bot = Bots.Add(_target.Hero, PlayerTeam == 2 ? 3 : 2, _botPost, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException(L.T("Не удалось создать бота: ", "Could not create the bot: ") + L.Stored(_target.Name));
         bot.Teleport(position: _botPost, velocity: Vector3.Zero);
         _bot = bot;
         _botIndex = bot.EntityIndex;
@@ -169,7 +169,7 @@ public sealed class ComboDrill : TimedDrill
         if (attempt.Damage > _bestDamage) _bestDamage = attempt.Damage;
         if (_bestSeconds < 0f || seconds < _bestSeconds) _bestSeconds = seconds;
         _last = $"{text} ({attempt.Damage:F0})";
-        Flash(true, $"КОМБО: {attempt.Damage:F0} урона за {seconds:F1} с");
+        Flash(true, L.T($"КОМБО: {attempt.Damage:F0} урона за {seconds:F1} с", $"COMBO: {attempt.Damage:F0} damage in {seconds:F1} s"));
         Log.Line($"combo: attempt [{text}] damage={attempt.Damage:F0} seconds={seconds:F2} ordered={ordered} kill={attempt.Kill}");
     }
 
@@ -246,7 +246,7 @@ public sealed class ComboDrill : TimedDrill
 
     protected override string StatsLine()
     {
-        return _combos == 0 ? "Сделай комбо из двух и более способностей" : $"Комбо {_combos} | лучший урон {_bestDamage:F0} | последнее: {_last}";
+        return _combos == 0 ? L.T("Сделай комбо из двух и более способностей", "Chain two or more abilities") : L.T($"Комбо {_combos} | лучший урон {_bestDamage:F0} | последнее: {_last}", $"Combos {_combos} | best damage {_bestDamage:F0} | last: {_last}");
     }
 
     protected override IReadOnlyList<(string Label, string Value)> Rows()

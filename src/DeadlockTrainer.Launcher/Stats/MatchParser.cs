@@ -94,9 +94,22 @@ public static class MatchParser
         }
 
         record.Lethal = Lethal(info, slot, snapshotSeconds);
-        record.Bought = Json.Items(me, "items").Select(i => new BoughtItem { ItemId = Json.Long(i, "item_id"), Time = Json.Int(i, "game_time_s"), Sold = Json.Int(i, "sold_time_s") }).ToList();
+        record.Bought = Buys(me).ToList();
+        record.Enemies.Clear();
+        record.Allies.Clear();
+        foreach (var player in Json.Items(info, "players"))
+        {
+            if (Json.Int(player, "player_slot") == slot) continue;
+            if (Json.Text(player, "team") != team) record.Enemies.Add(Json.Int(player, "hero_id"));
+            else record.Allies.Add(new AllyRecord { HeroId = Json.Int(player, "hero_id"), Bought = Buys(player).GroupBy(b => b.ItemId).ToDictionary(g => g.Key, g => g.Min(b => b.Time)) });
+        }
         record.Details = true;
         return true;
+    }
+
+    static IEnumerable<BoughtItem> Buys(JsonElement player)
+    {
+        return Json.Items(player, "items").Select(i => new BoughtItem { ItemId = Json.Long(i, "item_id"), Time = Json.Int(i, "game_time_s"), Sold = Json.Int(i, "sold_time_s") });
     }
 
     static List<LethalSource> Lethal(JsonElement info, int slot, int snapshotSeconds)

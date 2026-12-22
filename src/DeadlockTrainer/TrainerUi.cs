@@ -6,6 +6,8 @@ namespace DeadlockTrainer;
 
 public sealed record AimChoice(string Location, string Hero, string Move);
 
+public sealed record MenuContext(bool Running, bool Training, string LastTitle, string MenuKey);
+
 public sealed record ResultsView(string Setup, string Status, bool Complete, bool Record, IReadOnlyList<(string Label, string Now, string Best)> Rows)
 {
     const string None = "—";
@@ -14,17 +16,16 @@ public sealed record ResultsView(string Setup, string Status, bool Complete, boo
     {
         var rows = new List<(string, string, string)>
         {
-            ("Точность", Percent(now.Accuracy), best == null ? None : Percent(best.Accuracy)),
-            ("В голову", Percent(now.HeadRate), best == null ? None : Percent(best.HeadRate)),
-            ("Попадания / выстрелы", $"{now.HitShots} / {now.Shots}", best == null ? None : $"{best.HitShots} / {best.Shots}"),
-            ("Урон", $"{now.Damage:F0}", best == null ? None : $"{best.Damage:F0}"),
-            ("Время в зоне", now.ZonePercent < 0f ? None : Percent(now.ZonePercent), best == null || best.ZonePercent < 0f ? None : Percent(best.ZonePercent)),
-            ("Длительность", $"{now.Seconds:F0} с", best == null ? None : $"{best.Seconds:F0} с"),
+            (L.T("Точность", "Accuracy"), Percent(now.Accuracy), best == null ? None : Percent(best.Accuracy)),
+            (L.T("В голову", "Headshots"), Percent(now.HeadRate), best == null ? None : Percent(best.HeadRate)),
+            (L.T("Попадания / выстрелы", "Hits / shots"), $"{now.HitShots} / {now.Shots}", best == null ? None : $"{best.HitShots} / {best.Shots}"),
+            (L.T("Урон", "Damage"), $"{now.Damage:F0}", best == null ? None : $"{best.Damage:F0}"),
+            (L.T("Время в зоне", "Time in the zone"), now.ZonePercent < 0f ? None : Percent(now.ZonePercent), best == null || best.ZonePercent < 0f ? None : Percent(best.ZonePercent)),
+            (L.T("Длительность", "Duration"), Seconds(now.Seconds), best == null ? None : Seconds(best.Seconds)),
         };
 
         var record = now.Complete && now.Shots > 0 && now.Beats(best);
-        var status = now.Complete ? "Время вышло" : "Остановлено досрочно — в рекорды не идёт";
-        return new ResultsView($"{drill.Location.Name}  ·  {drill.Target.Name}  ·  {drill.Move.Name}", status, now.Complete, record, rows);
+        return new ResultsView(L.Stored($"{drill.Location.Name}  ·  {drill.Target.Name}  ·  {drill.Move.Name}"), StatusText(now.Complete), now.Complete, record, rows);
     }
 
     public static ResultsView From(DrillSetup setup, DrillRecord now, DrillRecord? best)
@@ -38,12 +39,21 @@ public sealed record ResultsView(string Setup, string Status, bool Complete, boo
                 foreach (var (bestLabel, bestValue) in best.Rows)
                     if (bestLabel == label) before = bestValue;
             }
-            rows.Add((label, value, before));
+            rows.Add((L.Stored(label), L.Stored(value), L.Stored(before)));
         }
 
         var record = now.Complete && (best == null || now.Score > best.Score);
-        var status = now.Complete ? "Время вышло" : "Остановлено досрочно — в рекорды не идёт";
-        return new ResultsView($"{setup.Kind.Title}  ·  {setup.Text}", status, now.Complete, record, rows);
+        return new ResultsView(L.Stored($"{setup.Kind.Title}  ·  {setup.Text}"), StatusText(now.Complete), now.Complete, record, rows);
+    }
+
+    static string StatusText(bool complete)
+    {
+        return complete ? L.T("Время вышло", "Time is up") : L.T("Остановлено досрочно — в рекорды не идёт", "Stopped early — does not count for records");
+    }
+
+    static string Seconds(float value)
+    {
+        return L.T($"{value:F0} с", $"{value:F0} s");
     }
 
     static string Percent(float value)
@@ -63,6 +73,7 @@ public sealed class TrainerUi
     public const string SetupPage = "setup";
     public const string ResultsPage = "results";
     public const string OptionsPage = "options";
+    public const string ToolsPage = "tools";
 
     const string ClickEvent = "cmd";
     const string CountdownKey = "countdown";
@@ -74,26 +85,26 @@ public sealed class TrainerUi
     const string SelectedBorder = "2px solid #5fe884";
     const string IdleBorder = "2px solid #27313b";
 
-    static readonly (string Command, string Text)[] MainButtons =
-    {
-        ("pick", "Аим: выбрать тренировку"),
-        ("kind:lane", "Денаи и добивание"),
-        ("kind:parry", "Парри"),
-        ("kind:combo", "Комбо"),
-        ("repeat", "Повторить последнюю"),
-        ("stop", "Остановить тренировку"),
-        ("exit", "Выйти из режима тренировки"),
-        ("clean", "Очистить карту"),
-        ("cleanoff", "Вернуть крипов"),
-        ("mid", "Телепорт в мид"),
-        ("spotsave", "Запомнить это место"),
-        ("spotclear", "Сбросить место на мид"),
-        ("bot", "Бот под прицел"),
-        ("creep", "Крип под прицел"),
-        ("kickbots", "Убрать всех ботов"),
-        ("probe", "Запись событий вкл/выкл"),
-        ("close", "Закрыть меню"),
-    };
+    static (string Key, string Tab, string Title, string Text)[] Trainings =>
+    [
+        ("aim", L.T("Аим", "Aim"), L.T("Аим", "Aim"), L.T("Стрельба по движущемуся боту", "Shooting a moving bot")),
+        ("lane", L.T("Денаи", "Last hits"), L.T("Денаи и добивание", "Last hits & denies"), L.T("Крипы, сферы душ и бот-соперник на линии", "Troopers, soul orbs and an enemy bot on the lane")),
+        ("parry", L.T("Парри", "Parry"), L.T("Парри и ближний бой", "Parry & melee"), L.T("Удары, невидимый бот, увод удара, контрчары", "Hits, invisible bot, steering, counterspell")),
+        ("combo", L.T("Комбо", "Combo"), L.T("Комбо способностей", "Ability combo"), L.T("Связки способностей: урон и время", "Ability chains: damage and time")),
+    ];
+
+    static (string Command, string Text)[] ToolButtons =>
+    [
+        ("clean", L.T("Очистить карту", "Clear the map")),
+        ("cleanoff", L.T("Вернуть крипов", "Bring troopers back")),
+        ("mid", L.T("Телепорт в мид", "Teleport to mid")),
+        ("spotsave", L.T("Запомнить это место", "Remember this spot")),
+        ("spotclear", L.T("Сбросить место на мид", "Reset the spot to mid")),
+        ("bot", L.T("Бот под прицел", "Bot at the crosshair")),
+        ("creep", L.T("Крип под прицел", "Trooper at the crosshair")),
+        ("kickbots", L.T("Убрать всех ботов", "Remove all bots")),
+        ("probe", L.T("Запись событий вкл/выкл", "Event log on/off")),
+    ];
 
     static readonly string[] GradeColors = { "#7fd18a", "#f2d58a", "#e58a7f" };
 
@@ -113,11 +124,13 @@ public sealed class TrainerUi
     readonly Dictionary<int, DrillSetup> _options = new();
     readonly FileLog _log;
     readonly Action<CCitadelPlayerController, string> _onCommand;
+    readonly Func<int, MenuContext> _context;
     int _nextToken;
 
-    public TrainerUi(FileLog log, Action<CCitadelPlayerController, string> onCommand)
+    public TrainerUi(FileLog log, Action<CCitadelPlayerController, string> onCommand, Func<int, MenuContext> context)
     {
         _log = log;
+        _context = context;
         _onCommand = onCommand;
         UI.Panel(MenuId).On(ClickEvent, OnMenuClick);
         UI.ClientResync += OnClientResync;
@@ -186,7 +199,7 @@ public sealed class TrainerUi
         {
             panel.SetStyle(to, LocationNode(previous.Location), "border", IdleBorder);
             panel.SetStyle(to, LocationNode(choice.Location), "border", SelectedBorder);
-            panel.Set(to, LocationTextKey, AimCatalog.FindLocation(choice.Location)?.Description ?? "");
+            panel.Set(to, LocationTextKey, L.Stored(AimCatalog.FindLocation(choice.Location)?.Description ?? ""));
         }
         if (previous.Hero != choice.Hero)
         {
@@ -197,7 +210,7 @@ public sealed class TrainerUi
         {
             panel.SetStyle(to, MoveNode(previous.Move), "border", IdleBorder);
             panel.SetStyle(to, MoveNode(choice.Move), "border", SelectedBorder);
-            panel.Set(to, MoveTextKey, AimCatalog.FindMove(choice.Move)?.Description ?? "");
+            panel.Set(to, MoveTextKey, L.Stored(AimCatalog.FindMove(choice.Move)?.Description ?? ""));
         }
     }
 
@@ -354,7 +367,7 @@ public sealed class TrainerUi
         if (page == SetupPage && _choice.TryGetValue(slot, out var choice)) return SetupLayout(choice);
         if (page == ResultsPage && _results.TryGetValue(slot, out var view)) return ResultsLayout(view);
         if (page == OptionsPage && _options.TryGetValue(slot, out var setup)) return OptionsLayout(setup);
-        return MainLayout();
+        return page == ToolsPage ? ToolsLayout() : MainLayout(_context(slot));
     }
 
     static UIContainer Window(string id)
@@ -437,19 +450,81 @@ public sealed class TrainerUi
             .WithTextStyle("vertical-align", "center");
     }
 
-    static UINode MainLayout()
+    static UIContainer SideWindow(string width)
     {
-        var root = Window("trainer_menu_root")
+        return Window("trainer_menu_root")
             .WithStyle("horizontal-align", "left")
             .WithStyle("vertical-align", "center")
             .WithStyle("margin-left", "48px")
-            .WithStyle("width", "380px");
+            .WithStyle("width", width);
+    }
 
+    static UINode MainLayout(MenuContext context)
+    {
+        var root = SideWindow("460px");
         root.Add(Title("trainer_menu_title", "DEADLOCK TRAINER"));
-        foreach (var (command, text) in MainButtons)
-            root.Add(PlainButton("trainer_btn_" + command.Replace(':', '_'), text, command, command == "pick" || command.StartsWith("kind:")).WithStyle("height", "36px"));
+        if (context.Running) root.Add(PlainButton("trainer_btn_stop", L.T("Остановить тренировку", "Stop the training"), "stop", true));
+
+        foreach (var (key, _, title, text) in Trainings)
+        {
+            var card = UI.Button("trainer_btn_kind_" + key, "", ClickEvent, "kind:" + key)
+                .WithStyle("flow-children", "down")
+                .WithStyle("width", "100%")
+                .WithStyle("margin-bottom", "8px")
+                .WithStyle("padding", "10px 14px")
+                .WithStyle("background-color", "#27313b")
+                .WithStyle("border-radius", "6px")
+                .WithHoverStyle("background-color", "#36434f")
+                .WithPressStyle("background-color", "#1b232b");
+            card.Add(
+                UI.Label("trainer_kind_title_" + key, title)
+                    .WithStyle("font-size", "21px")
+                    .WithStyle("font-weight", "bold")
+                    .WithStyle("color", "#ffffff"),
+                UI.Label("trainer_kind_text_" + key, text)
+                    .WithStyle("margin-top", "2px")
+                    .WithStyle("font-size", "16px")
+                    .WithStyle("color", "#9fb3c4"));
+            root.Add(card);
+        }
+
+        if (!context.Running) root.Add(PlainButton("trainer_btn_repeat", L.T("Повторить: ", "Repeat: ") + context.LastTitle, "repeat").WithStyle("margin-top", "8px"));
+        if (context.Training && !context.Running) root.Add(PlainButton("trainer_btn_exit", L.T("Выйти из режима тренировки", "Leave training mode"), "exit"));
+        root.Add(PlainButton("trainer_btn_tools", L.T("Инструменты", "Tools"), "tools"));
+        root.Add(PlainButton("trainer_btn_close", L.T("Закрыть меню", "Close the menu"), "close"));
+        if (context.MenuKey.Length > 0)
+            root.Add(Hint("trainer_menu_key", L.T($"{context.MenuKey} — открыть или закрыть это меню, пока работает лаунчер", $"{context.MenuKey} opens and closes this menu while the launcher is running")).WithStyle("color", "#9fb3c4"));
         root.Add(StatusLabel());
         return root;
+    }
+
+    static UINode ToolsLayout()
+    {
+        var root = SideWindow("460px");
+        root.Add(Title("trainer_tools_title", L.T("ИНСТРУМЕНТЫ", "TOOLS")));
+        foreach (var (command, text) in ToolButtons) root.Add(PlainButton("trainer_btn_" + command, text, command));
+        root.Add(PlainButton("trainer_btn_back", L.T("Главное меню", "Main menu"), "home").WithStyle("margin-top", "10px"));
+        root.Add(StatusLabel());
+        return root;
+    }
+
+    static void AddHead(UIContainer root, string kind)
+    {
+        root.Add(Title("trainer_head_title", Trainings.First(t => t.Key == kind).Title.ToUpperInvariant()));
+        var row = UI.Horizontal("trainer_tabs").WithStyle("margin-bottom", "4px");
+        for (var i = 0; i < Trainings.Length; i++)
+        {
+            var training = Trainings[i];
+            var current = training.Key == kind;
+            var tab = OptionButton("trainer_tab_" + training.Key, training.Tab, current ? "#101418" : "#cfd8e0", "kind:" + training.Key, false, "150px", i == Trainings.Length - 1)
+                .WithStyle("height", "38px");
+            if (current)
+                tab.WithStyle("background-color", "#f2d58a")
+                    .WithStyle("border", "2px solid #f2d58a")
+                    .WithHoverStyle("background-color", "#f2d58a");
+            row.Add(tab);
+        }
+        root.Add(row);
     }
 
     static string LocationColor(string key)
@@ -465,26 +540,22 @@ public sealed class TrainerUi
 
     static UINode SetupLayout(AimChoice choice)
     {
-        var root = Window("trainer_menu_root")
-            .WithStyle("horizontal-align", "left")
-            .WithStyle("vertical-align", "center")
-            .WithStyle("margin-left", "48px")
-            .WithStyle("width", "660px");
+        var root = SideWindow("660px");
 
-        root.Add(Title("trainer_setup_title", "AIM: НАСТРОЙКА ТРЕНИРОВКИ"));
+        AddHead(root, "aim");
 
-        root.Add(Section("trainer_setup_loc_title", "Локация"));
+        root.Add(Section("trainer_setup_loc_title", L.T("Локация", "Location")));
         var locations = UI.Horizontal("trainer_setup_loc_row");
         var count = AimCatalog.Locations.Count;
         for (var i = 0; i < count; i++)
         {
             var location = AimCatalog.Locations[i];
-            locations.Add(OptionButton(LocationNode(location.Key), location.Name, LocationColor(location.Key), "set:loc:" + location.Key, location.Key == choice.Location, "150px", i == count - 1));
+            locations.Add(OptionButton(LocationNode(location.Key), L.Stored(location.Name), LocationColor(location.Key), "set:loc:" + location.Key, location.Key == choice.Location, "150px", i == count - 1));
         }
         root.Add(locations);
-        root.Add(Hint(LocationTextKey, AimCatalog.FindLocation(choice.Location)?.Description ?? ""));
+        root.Add(Hint(LocationTextKey, L.Stored(AimCatalog.FindLocation(choice.Location)?.Description ?? "")));
 
-        root.Add(Section("trainer_setup_hero_title", "Бот"));
+        root.Add(Section("trainer_setup_hero_title", L.T("Бот", "Bot")));
         var heroes = UI.Horizontal("trainer_setup_hero_row");
         for (var i = 0; i < AimCatalog.Targets.Length; i++)
         {
@@ -505,13 +576,13 @@ public sealed class TrainerUi
                     .WithStyle("horizontal-align", "center")
                     .WithStyle("width", "150px")
                     .WithStyle("height", "202px"),
-                UI.Label("trainer_setup_hero_name_" + target.Key, target.Name)
+                UI.Label("trainer_setup_hero_name_" + target.Key, L.Stored(target.Name))
                     .WithStyle("horizontal-align", "center")
                     .WithStyle("margin-top", "6px")
                     .WithStyle("font-size", "20px")
                     .WithStyle("font-weight", "bold")
                     .WithStyle("color", "#ffffff"),
-                UI.Label("trainer_setup_hero_grade_" + target.Key, $"{target.Grade} · {target.Size}")
+                UI.Label("trainer_setup_hero_grade_" + target.Key, $"{L.Stored(target.Grade)} · {L.Stored(target.Size)}")
                     .WithStyle("horizontal-align", "center")
                     .WithStyle("font-size", "15px")
                     .WithStyle("color", GradeColors[Math.Min(i, GradeColors.Length - 1)]));
@@ -519,18 +590,18 @@ public sealed class TrainerUi
         }
         root.Add(heroes);
 
-        root.Add(Section("trainer_setup_move_title", "Сложность"));
+        root.Add(Section("trainer_setup_move_title", L.T("Сложность", "Difficulty")));
         var moves = UI.Horizontal("trainer_setup_move_row");
         for (var i = 0; i < AimCatalog.Moves.Length; i++)
         {
             var move = AimCatalog.Moves[i];
-            moves.Add(OptionButton(MoveNode(move.Key), move.Name, GradeColors[Math.Min(i, GradeColors.Length - 1)], "set:move:" + move.Key, move.Key == choice.Move, "202px", i == AimCatalog.Moves.Length - 1));
+            moves.Add(OptionButton(MoveNode(move.Key), L.Stored(move.Name), GradeColors[Math.Min(i, GradeColors.Length - 1)], "set:move:" + move.Key, move.Key == choice.Move, "202px", i == AimCatalog.Moves.Length - 1));
         }
         root.Add(moves);
-        root.Add(Hint(MoveTextKey, AimCatalog.FindMove(choice.Move)?.Description ?? "").WithStyle("margin-bottom", "14px"));
+        root.Add(Hint(MoveTextKey, L.Stored(AimCatalog.FindMove(choice.Move)?.Description ?? "")).WithStyle("margin-bottom", "14px"));
 
-        root.Add(PlainButton("trainer_btn_start", "Старт", "start", true));
-        root.Add(PlainButton("trainer_btn_back", "Назад", "back:main"));
+        root.Add(PlainButton("trainer_btn_start", L.T("Старт", "Start"), "start", true));
+        root.Add(PlainButton("trainer_btn_back", L.T("Главное меню", "Main menu"), "home"));
         root.Add(StatusLabel());
         return root;
     }
@@ -539,30 +610,26 @@ public sealed class TrainerUi
     {
         const int inner = 624;
         const int gap = 8;
-        var root = Window("trainer_menu_root")
-            .WithStyle("horizontal-align", "left")
-            .WithStyle("vertical-align", "center")
-            .WithStyle("margin-left", "48px")
-            .WithStyle("width", "660px");
+        var root = SideWindow("660px");
 
-        root.Add(Title("trainer_opt_title", setup.Kind.Title.ToUpperInvariant() + ": НАСТРОЙКА"));
+        AddHead(root, setup.Kind.Key);
         foreach (var option in setup.Kind.Options)
         {
-            root.Add(Section("trainer_opt_title_" + option.Key, option.Title));
+            root.Add(Section("trainer_opt_title_" + option.Key, L.Stored(option.Title)));
             var row = UI.Horizontal("trainer_opt_row_" + option.Key);
             var count = option.Choices.Length;
             var width = (inner - gap * (count - 1)) / count;
             for (var i = 0; i < count; i++)
             {
                 var choice = option.Choices[i];
-                row.Add(OptionButton($"trainer_opt_{option.Key}_{choice.Key}", choice.Name, "#ffffff", $"opt:{option.Key}:{choice.Key}", choice.Key == setup[option.Key], width + "px", i == count - 1));
+                row.Add(OptionButton($"trainer_opt_{option.Key}_{choice.Key}", L.Stored(choice.Name), "#ffffff", $"opt:{option.Key}:{choice.Key}", choice.Key == setup[option.Key], width + "px", i == count - 1));
             }
             root.Add(row);
-            root.Add(Hint("trainer_opt_hint_" + option.Key, setup.Choice(option.Key).Description));
+            root.Add(Hint("trainer_opt_hint_" + option.Key, L.Stored(setup.Choice(option.Key).Description)));
         }
 
-        root.Add(PlainButton("trainer_btn_go", "Старт", "go", true).WithStyle("margin-top", "14px"));
-        root.Add(PlainButton("trainer_btn_back", "Назад", "back:main"));
+        root.Add(PlainButton("trainer_btn_go", L.T("Старт", "Start"), "go", true).WithStyle("margin-top", "14px"));
+        root.Add(PlainButton("trainer_btn_back", L.T("Главное меню", "Main menu"), "home"));
         root.Add(StatusLabel());
         return root;
     }
@@ -575,7 +642,7 @@ public sealed class TrainerUi
             .WithStyle("padding", "26px")
             .WithStyle("width", "700px");
 
-        root.Add(Title("trainer_res_title", "ИТОГИ ТРЕНИРОВКИ").WithStyle("font-size", "30px").WithStyle("margin-bottom", "4px"));
+        root.Add(Title("trainer_res_title", L.T("ИТОГИ ТРЕНИРОВКИ", "TRAINING RESULTS")).WithStyle("font-size", "30px").WithStyle("margin-bottom", "4px"));
         root.Add(UI.Label("trainer_res_setup", view.Setup)
             .WithStyle("font-size", "20px")
             .WithStyle("color", "#ffffff"));
@@ -585,14 +652,14 @@ public sealed class TrainerUi
             .WithStyle("color", view.Complete ? "#9fd3a8" : "#e5b97f"));
         if (view.Record)
         {
-            root.Add(UI.Label("trainer_res_record", "НОВЫЙ РЕКОРД")
+            root.Add(UI.Label("trainer_res_record", L.T("НОВЫЙ РЕКОРД", "NEW RECORD"))
                 .WithStyle("font-size", "24px")
                 .WithStyle("font-weight", "bold")
                 .WithStyle("margin-bottom", "8px")
                 .WithStyle("color", "#f2d58a"));
         }
 
-        root.Add(ResultRow("head", "", "Сейчас", "Лучший", true));
+        root.Add(ResultRow("head", "", L.T("Сейчас", "Now"), L.T("Лучший", "Best"), true));
         for (var i = 0; i < view.Rows.Count; i++)
         {
             var (label, now, best) = view.Rows[i];
@@ -600,9 +667,9 @@ public sealed class TrainerUi
         }
 
         var buttons = UI.Horizontal("trainer_res_buttons").WithStyle("margin-top", "18px");
-        buttons.Add(PlainButton("trainer_btn_again", "Повторить", "again", true, "220px").WithStyle("margin-right", "10px"));
-        buttons.Add(PlainButton("trainer_btn_new", "Новая тренировка", "new", false, "220px").WithStyle("height", "48px").WithStyle("margin-right", "10px"));
-        buttons.Add(PlainButton("trainer_btn_exit", "Выйти", "exit", false, "186px").WithStyle("height", "48px"));
+        buttons.Add(PlainButton("trainer_btn_again", L.T("Повторить", "Repeat"), "again", true, "220px").WithStyle("margin-right", "10px"));
+        buttons.Add(PlainButton("trainer_btn_new", L.T("Настройки", "Settings"), "new", false, "220px").WithStyle("height", "48px").WithStyle("margin-right", "10px"));
+        buttons.Add(PlainButton("trainer_btn_home", L.T("Главное меню", "Main menu"), "home", false, "186px").WithStyle("height", "48px"));
         root.Add(buttons);
         root.Add(StatusLabel());
         return root;

@@ -54,13 +54,13 @@ public sealed class GameInstall
 
     public async Task InstallDeadworksAsync(ReleaseInfo release, Action<string> report, CancellationToken cancel)
     {
-        var asset = release.Zip(DeadworksAssetPrefix) ?? throw new InvalidOperationException($"В релизе Deadworks {release.Tag} нет архива сервера.");
+        var asset = release.Zip(DeadworksAssetPrefix) ?? throw new InvalidOperationException(L.T($"В релизе Deadworks {release.Tag} нет архива сервера.", $"Deadworks release {release.Tag} has no server archive."));
         var archive = Path.Combine(Path.GetTempPath(), $"deadlocktrainer-{Guid.NewGuid():N}.zip");
         try
         {
-            report($"Скачиваю Deadworks {release.Tag} ({asset.Size / 1024 / 1024 + 1} МБ)…");
+            report(L.T($"Скачиваю Deadworks {release.Tag} ({asset.Size / 1024 / 1024 + 1} МБ)…", $"Downloading Deadworks {release.Tag} ({asset.Size / 1024 / 1024 + 1} MB)…"));
             await GitHubReleases.DownloadAsync(asset, archive, cancel);
-            report($"Распаковываю Deadworks {release.Tag} в папку игры…");
+            report(L.T($"Распаковываю Deadworks {release.Tag} в папку игры…", $"Unpacking Deadworks {release.Tag} into the game folder…"));
             var files = await Task.Run(() => ExtractServer(archive), cancel);
             _state.DeadworksTag = release.Tag;
             _state.DeadworksFiles = _state.DeadworksFiles.Union(files, StringComparer.OrdinalIgnoreCase).ToList();
@@ -79,19 +79,19 @@ public sealed class GameInstall
 
     public async Task PrepareAsync(Func<ReleaseInfo, bool> confirmDeadworks, Action<string> report, CancellationToken cancel)
     {
-        if (!_settings.DeadlockFound) throw new InvalidOperationException("Не найдена папка Deadlock. Укажи её в окне лаунчера.");
+        if (!_settings.DeadlockFound) throw new InvalidOperationException(L.T("Не найдена папка Deadlock. Укажи её в разделе «Настройки».", "Deadlock folder not found. Set it in Settings."));
 
         if (!DeadworksPresent)
         {
-            report("Ищу свежий релиз Deadworks…");
+            report(L.T("Ищу свежий релиз Deadworks…", "Looking for the latest Deadworks release…"));
             var release = await GitHubReleases.LatestAsync(_settings.ReleaseApi, _settings.DeadworksRepo, cancel)
-                          ?? throw new InvalidOperationException("Не удалось получить релиз Deadworks с GitHub. Проверь интернет и попробуй ещё раз.");
+                          ?? throw new InvalidOperationException(L.T("Не удалось получить релиз Deadworks с GitHub. Проверь интернет и попробуй ещё раз.", "Could not get the Deadworks release from GitHub. Check the internet and try again."));
             if (!confirmDeadworks(release)) throw new OperationCanceledException();
             await InstallDeadworksAsync(release, report, cancel);
         }
 
-        if (SyncPlugin()) report("Плагин тренажёра скопирован в папку игры.");
-        if (!PluginPresent) throw new InvalidOperationException("В папке игры нет плагина DeadlockTrainer.dll, и рядом с лаунчером нет папки plugin.");
+        if (SyncPlugin()) report(L.T("Плагин тренажёра скопирован в папку игры.", "Trainer plugin copied into the game folder."));
+        if (!PluginPresent) throw new InvalidOperationException(L.T("В папке игры нет плагина DeadlockTrainer.dll, и рядом с лаунчером нет папки plugin.", "DeadlockTrainer.dll is missing in the game folder, and there is no plugin folder next to the launcher."));
         WritePointer();
     }
 
@@ -172,7 +172,7 @@ public sealed class GameInstall
         using var zip = ZipFile.OpenRead(archive);
 
         var server = zip.Entries.FirstOrDefault(e => e.FullName.Replace('\\', '/').EndsWith(ServerEntry, StringComparison.OrdinalIgnoreCase))
-                     ?? throw new InvalidOperationException("В архиве Deadworks нет deadworks.exe — формат релиза изменился.");
+                     ?? throw new InvalidOperationException(L.T("В архиве Deadworks нет deadworks.exe — формат релиза изменился.", "The Deadworks archive has no deadworks.exe — the release format has changed."));
         var prefix = server.FullName.Replace('\\', '/')[..^ServerEntry.Length];
 
         foreach (var entry in zip.Entries)
@@ -184,7 +184,7 @@ public sealed class GameInstall
             if (!relative.StartsWith("game/", StringComparison.OrdinalIgnoreCase)) continue;
 
             var target = Path.GetFullPath(Path.Combine(root, relative));
-            if (!Inside(root, target)) throw new InvalidOperationException("В архиве Deadworks путь за пределами папки игры: " + name);
+            if (!Inside(root, target)) throw new InvalidOperationException(L.T("В архиве Deadworks путь за пределами папки игры: ", "The Deadworks archive has a path outside the game folder: ") + name);
             if (relative.StartsWith(ConfigEntries, StringComparison.OrdinalIgnoreCase) && File.Exists(target)) continue;
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

@@ -146,7 +146,7 @@ public sealed class ParryDrill : TimedDrill
 
         _botPost = _spot + _forward * _parry.AttackDistance;
         var hero = Enum.TryParse<Heroes>(_parry.AttackerHero, true, out var parsed) ? parsed : Heroes.Atlas;
-        var bot = Bots.Add(hero, enemyTeam, _botPost, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException("Не удалось создать бота");
+        var bot = Bots.Add(hero, enemyTeam, _botPost, BotDifficulty.Hard, assignLane: false) ?? throw new CommandException(L.T("Не удалось создать бота", "Could not create the bot"));
         bot.Teleport(position: _botPost, velocity: Vector3.Zero);
         _bot = bot;
         _botIndex = bot.EntityIndex;
@@ -178,7 +178,7 @@ public sealed class ParryDrill : TimedDrill
         foreach (var caster in _casters)
             if (Seated >= _parry.MaxCasters || !Seat(caster, now)) _bench.Enqueue(caster);
 
-        if (Seated == 0) throw new CommandException("Нет ни одной способности в Parry.Spells");
+        if (Seated == 0) throw new CommandException(L.T("Нет ни одной способности в Parry.Spells", "Parry.Spells has no abilities"));
         Log.Line($"parry: mode=Spell level={_level} centre={_spot} spells={_casters.Count} seated={Seated} bench={_bench.Count} [{string.Join(", ", _casters.Select(c => c.Spell.Hero + ":" + c.Spell.Button))}]");
     }
 
@@ -303,17 +303,17 @@ public sealed class ParryDrill : TimedDrill
         if (_landedThisSwing)
         {
             _landed++;
-            Flash(true, "ПОПАЛ");
+            Flash(true, L.T("ПОПАЛ", "HIT"));
         }
         else if (_botParries)
         {
             _steered++;
-            Flash(true, "УВЁЛ УДАР ОТ ПАРИРОВАНИЯ");
+            Flash(true, L.T("УВЁЛ УДАР ОТ ПАРИРОВАНИЯ", "STEERED AWAY FROM THE PARRY"));
         }
         else
         {
             _whiffs++;
-            Flash(false, "ПРОМАХ — бот не парировал");
+            Flash(false, L.T("ПРОМАХ — бот не парировал", "MISS — the bot did not parry"));
         }
     }
 
@@ -350,7 +350,7 @@ public sealed class ParryDrill : TimedDrill
                 if (outside)
                 {
                     _outsideShown = true;
-                    Hold(false, "ВЕРНИСЬ В КРУГ");
+                    Hold(false, L.T("ВЕРНИСЬ В КРУГ", "GET BACK IN THE CIRCLE"));
                     return;
                 }
                 if (_outsideShown)
@@ -380,7 +380,7 @@ public sealed class ParryDrill : TimedDrill
                 _lastCaster = caster;
                 _castMs = now + Level(_parry.SpellTelegraphMs);
                 _spellState = SpellState.Telegraph;
-                Hold(true, "ГОТОВИТСЯ: " + caster.Spell.Name);
+                Hold(true, L.T("ГОТОВИТСЯ: ", "INCOMING: ") + L.Stored(caster.Spell.Name));
                 Log.Line($"parry: cast {caster.Spell.Hero}:{caster.Spell.Button} from distance={Vector3.Distance(caster.Post, _spot):F0} seated={Seated} bench={_bench.Count}");
                 break;
             case SpellState.Telegraph:
@@ -392,7 +392,7 @@ public sealed class ParryDrill : TimedDrill
                 if (now < _castMs + _parry.SpellResolveMs) return;
                 _caster!.Missed++;
                 _missed++;
-                Flash(false, "НЕ ДОЛЕТЕЛО");
+                Flash(false, L.T("НЕ ДОЛЕТЕЛО", "NEVER REACHED YOU"));
                 ResolveSpell(now, pawn, 0);
                 break;
         }
@@ -425,14 +425,14 @@ public sealed class ParryDrill : TimedDrill
                 {
                     _parried++;
                     if (_attackOpen && _parryStartMs >= _attackStartMs) _reactions.Add((int)(_parryStartMs - _attackStartMs));
-                    Flash(true, "ПАРИРОВАЛ");
+                    Flash(true, L.T("ПАРИРОВАЛ", "PARRIED"));
                     CloseAttack(now, _parry.StunPauseMs);
                 }
                 else if (_mode == Mode.Spell && _spellState != SpellState.Idle && _caster != null && target == _caster.Index)
                 {
                     _caster.Parried++;
                     _parried++;
-                    Flash(true, "ОТБИЛ: " + _caster.Spell.Name);
+                    Flash(true, L.T("ОТБИЛ: ", "PARRIED BACK: ") + L.Stored(_caster.Spell.Name));
                     if (Pawn is { } pawn) ResolveSpell(now, pawn, 0);
                 }
             }
@@ -440,7 +440,7 @@ public sealed class ParryDrill : TimedDrill
             {
                 _caught++;
                 _caughtThisSwing = true;
-                Flash(false, "ТЕБЯ ЗАПАРИРОВАЛИ");
+                Flash(false, L.T("ТЕБЯ ЗАПАРИРОВАЛИ", "YOU GOT PARRIED"));
                 if (_swingStage != 3)
                 {
                     _swingStage = 3;
@@ -495,7 +495,7 @@ public sealed class ParryDrill : TimedDrill
             case Mode.Sound:
                 if (victim != PlayerIndex || attacker != _botIndex || info.CitadelDamageType != ECitadelDamageType.Melee || !_attackOpen) return;
                 _hits++;
-                Flash(false, "ПРОПУСТИЛ УДАР");
+                Flash(false, L.T("ПРОПУСТИЛ УДАР", "YOU GOT HIT"));
                 CloseAttack(now, 0);
                 break;
             case Mode.Feint:
@@ -506,7 +506,7 @@ public sealed class ParryDrill : TimedDrill
                 _caster.Hits++;
                 _caster.FlightMs += now - _castMs;
                 _hits++;
-                Flash(false, "ПОПАЛО: " + _caster.Spell.Name);
+                Flash(false, L.T("ПОПАЛО: ", "HIT YOU: ") + L.Stored(_caster.Spell.Name));
                 if (Pawn is { } pawn) ResolveSpell(now, pawn, 1500);
                 break;
         }
@@ -617,9 +617,9 @@ public sealed class ParryDrill : TimedDrill
     {
         return _mode switch
         {
-            Mode.Feint => $"Попал {_landed} | увёл {_steered} | запарирован {_caught} | мимо {_whiffs}",
-            Mode.Spell => $"Отбил {_parried} | попало {_hits} | мимо {_missed}",
-            _ => $"Парировал {_parried} | пропустил {_hits} | лишние парирования {Math.Max(0, _parryPresses - _parried)}",
+            Mode.Feint => L.T($"Попал {_landed} | увёл {_steered} | запарирован {_caught} | мимо {_whiffs}", $"Hit {_landed} | steered {_steered} | got parried {_caught} | missed {_whiffs}"),
+            Mode.Spell => L.T($"Отбил {_parried} | попало {_hits} | мимо {_missed}", $"Parried {_parried} | hit you {_hits} | missed {_missed}"),
+            _ => L.T($"Парировал {_parried} | пропустил {_hits} | лишние парирования {Math.Max(0, _parryPresses - _parried)}", $"Parried {_parried} | got hit {_hits} | wasted parries {Math.Max(0, _parryPresses - _parried)}"),
         };
     }
 
