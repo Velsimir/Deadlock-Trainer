@@ -1,6 +1,6 @@
 namespace DeadlockTrainer.Launcher;
 
-sealed record ModeStat(string Best, string Recent, int RecentCount, DateTime Last);
+sealed record ModeStat(string Best, string Recent, int RecentCount, DateTime Last, string Player);
 
 sealed record DayAdvice(string Mode, string Location, string Title, string Before, string Count, string After);
 
@@ -31,11 +31,11 @@ sealed class TrainInfo
         };
 
         var aim = TrainingResults.Read(settings.DataDir).Where(r => r.Complete).ToList();
-        if (aim.Count > 0) info.Stats[TrainingMode.AimKey] = new ModeStat($"{aim.Max(r => r.Accuracy):0}%", $"{aim.Take(Recent).Average(r => r.Accuracy):0}%", Math.Min(Recent, aim.Count), aim[0].Time);
+        if (aim.Count > 0) info.Stats[TrainingMode.AimKey] = new ModeStat($"{aim.Max(r => r.Accuracy):0}%", $"{aim.Take(Recent).Average(r => r.Accuracy):0}%", Math.Min(Recent, aim.Count), aim[0].Time, ResultsPage.PlayerName(aim[0].Player));
         foreach (var group in TrainingResults.ReadDrills(settings.DataDir).Where(r => r.Complete).GroupBy(r => r.Drill))
         {
             var runs = group.OrderByDescending(r => r.Time).ToList();
-            info.Stats[group.Key] = new ModeStat($"{runs.Max(r => r.Score):0}", $"{runs.Take(Recent).Average(r => r.Score):0.#}", Math.Min(Recent, runs.Count), runs[0].Time);
+            info.Stats[group.Key] = new ModeStat($"{runs.Max(r => r.Score):0}", $"{runs.Take(Recent).Average(r => r.Score):0.#}", Math.Min(Recent, runs.Count), runs[0].Time, ResultsPage.PlayerName(runs[0].Player));
         }
         return info;
     }

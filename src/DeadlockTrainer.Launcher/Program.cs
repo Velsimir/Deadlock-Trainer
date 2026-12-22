@@ -4,6 +4,8 @@ namespace DeadlockTrainer.Launcher;
 
 static class Program
 {
+    const int UpdateWaitSeconds = 20;
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -94,6 +96,15 @@ static class Program
         var mode = launch == null ? null : TrainingMode.Find(launch);
         if (mode is { Available: true }) form.StartAutomatically(mode, ArgumentAfter(args, "--location") ?? "");
 
+        using var instance = SingleInstance.Take(TimeSpan.FromSeconds(args.Contains(SelfUpdate.UpdatedArgument) ? UpdateWaitSeconds : 0));
+        if (instance == null)
+        {
+            form.Dispose();
+            SingleInstance.ShowOther();
+            return 0;
+        }
+
+        instance.Attach(form);
         Application.Run(form);
         return 0;
     }
@@ -190,6 +201,7 @@ static class Program
     {
         var install = new GameInstall(settings);
         await install.PrepareAsync(_ => true, text => LauncherLog.Line(settings, "setup: " + text), CancellationToken.None);
+        await install.EnsureClientAsync(true, text => LauncherLog.Line(settings, "setup: " + text), CancellationToken.None);
         if (settings.PatchGameInfo && GameInfoPatcher.EnsurePatched(settings.DeadlockDir))
         {
             install.MarkGameInfoPatched();

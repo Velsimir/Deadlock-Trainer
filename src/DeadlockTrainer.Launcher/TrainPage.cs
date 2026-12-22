@@ -435,14 +435,15 @@ sealed class TrainPage : Painted
         using var small = Fonts.SerifPixels(12.5f);
         using var good = new SolidBrush(Theme.DarkGood);
         using var line = new Pen(Color.FromArgb(95, 86, 68), 1f);
-        var facts = new[] { (stat.Best, L.T("рекорд", "record"), good), (stat.Recent, stat.RecentCount == 1 ? L.T("последняя", "latest") : L.T($"последние {stat.RecentCount}", $"last {stat.RecentCount}"), light), ($"{stat.Last:dd.MM}", L.T("последний раз", "last time"), light) };
+        var facts = new[] { (stat.Best, L.T("рекорд", "record"), good), (stat.Recent, stat.RecentCount == 1 ? L.T("последняя", "latest") : L.T($"последние {stat.RecentCount}", $"last {stat.RecentCount}"), light), ($"{stat.Last:dd.MM}", stat.Player.Length > 0 ? stat.Player : L.T("последний раз", "last time"), light) };
         var cell = FactsFrame.Width / facts.Length;
+        using var clip = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
         for (var i = 0; i < facts.Length; i++)
         {
             var left = FactsFrame.X + cell * i;
             if (i > 0) g.DrawLine(line, left, FactsFrame.Y + 1, left, FactsFrame.Bottom - 1);
             g.DrawString(facts[i].Item1, number, facts[i].Item3, new PointF(left + 13, FactsFrame.Y + 9), StringFormat.GenericTypographic);
-            g.DrawString(facts[i].Item2, small, faint, new PointF(left + 14, FactsFrame.Y + 43), StringFormat.GenericTypographic);
+            g.DrawString(facts[i].Item2, small, faint, new RectangleF(left + 14, FactsFrame.Y + 43, cell - 16, 20), clip);
         }
     }
 

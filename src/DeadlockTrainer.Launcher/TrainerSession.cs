@@ -210,6 +210,8 @@ public sealed class TrainerSession
     {
         if (!_settings.PatchGameInfo) return false;
         var written = File.GetLastWriteTime(GameInfoPatcher.FilePath(_settings.DeadlockDir));
+        var client = GameInfoPatcher.BootstrapPath(_settings.DeadlockDir);
+        if (File.Exists(client) && File.GetLastWriteTime(client) > written) written = File.GetLastWriteTime(client);
         foreach (var process in Process.GetProcessesByName(GameProcessName))
         {
             try

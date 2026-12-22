@@ -20,6 +20,7 @@ public sealed class StatsRules
     public string ApiBase { get; set; } = "https://api.deadlock-api.com";
     public int MatchCount { get; set; } = 50;
     public int SnapshotSeconds { get; set; } = 540;
+    public int RequestSeconds { get; set; } = 45;
     public int MinLaneMatches { get; set; } = 5;
     public double ShareThreshold { get; set; } = 0.5;
     public double AccuracyGapPoints { get; set; } = 3;
@@ -39,7 +40,7 @@ public sealed class StatsRules
     public double LineupMinRatio { get; set; } = 1.1;
     public double LineupEvenShare { get; set; } = 0.5;
     public double TeamItemWeight { get; set; } = 0.5;
-    public double AutoRefreshHours { get; set; } = 3;
+    public double AutoRefreshHours { get; set; } = 1;
     public string MovementLink { get; set; } = "https://hyperline.gg/movement";
 
     public Dictionary<string, LaneRule> Lanes { get; set; } = new()

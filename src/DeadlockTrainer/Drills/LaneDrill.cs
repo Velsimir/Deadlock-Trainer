@@ -10,6 +10,7 @@ public sealed class LaneDrill : TimedDrill
         public required CNPC_Trooper Entity;
         public int Index;
         public int Team;
+        public int Place;
         public int LastAttacker = -1;
         public Vector3 Position;
     }
@@ -17,6 +18,7 @@ public sealed class LaneDrill : TimedDrill
     sealed class Orb
     {
         public int CreepTeam;
+        public int Place;
         public long DeathMs;
         public Vector3 Position;
         public CBaseEntity? Entity;
@@ -41,14 +43,23 @@ public sealed class LaneDrill : TimedDrill
     const int TraceLimit = 400;
     const float InitialSpacing = 110f;
     const int WaveDelayMs = 1000;
+    const int SampleMs = 500;
+    const int SightMs = 100;
+    const int BlindMs = 900;
+    const int BlindRetryMs = 1500;
+    const int PostTries = 14;
+    const float PostDepth = 250f;
+    const float PostEye = 100f;
+    const float ChestDrop = 20f;
+    const int ChoiceMinMs = 1200;
+    const int ChoiceMaxMs = 3000;
 
     readonly LaneDrillConfig _lane;
     readonly MapCleaner _cleaner;
     readonly int _level;
-    readonly bool _fight;
     readonly List<Creep> _creeps = new();
     readonly List<Orb> _orbs = new();
-    readonly List<(long AtMs, int Team)> _spawns = new();
+    readonly List<(long AtMs, int Team, int Place)> _spawns = new();
     readonly Dictionary<int, Vector3> _orbPositions = new();
     readonly HashSet<int> _movingOrbs = new();
 
@@ -82,8 +93,22 @@ public sealed class LaneDrill : TimedDrill
     float _botDamage;
     int _fireOrb;
     int _fireCreep;
+    int _fireWave;
     int _firePlayer;
     long _waveAtMs;
+    long _nextSampleMs;
+    int _widthSamples;
+    long _nextSightMs;
+    long _seenMs;
+    bool _sight;
+    int _sightChecks;
+    int _sightClear;
+    long _nextChoiceMs;
+    bool _wantsHero;
+    Creep? _waveTarget;
+    int _heroChoices;
+    int _creepChoices;
+    float _widthSum;
     readonly List<CBaseEntity> _bodies = new();
 
     public LaneDrill(TrainerConfig config, CCitadelPlayerController player, FileLog log, TrainerUi ui, DrillSetup setup, MapCleaner cleaner)
@@ -92,7 +117,6 @@ public sealed class LaneDrill : TimedDrill
         _lane = config.Lane;
         _cleaner = cleaner;
         _level = Array.FindIndex(setup.Kind.Options[1].Choices, c => c.Key == setup["level"]);
-        _fight = setup["fight"] == "on";
     }
 
     public override int BotSlot => _botSlot;
@@ -124,7 +148,7 @@ public sealed class LaneDrill : TimedDrill
         _botIndex = bot.EntityIndex;
         _botSlot = EntityText.Safe(() => (int?)bot.Controller?.Slot) ?? -1;
 
-        Log.Line($"lane: geometry centre={_centre} myTower={_myTower} enemyTower={_enemyTower} start={_start} botPost={_botPost} bot={EntityText.Describe(bot)} towersFound={towers.Count} level={_level} fight={_fight}");
+        Log.Line($"lane: geometry centre={_centre} myTower={_myTower} enemyTower={_enemyTower} start={_start} botPost={_botPost} bot={EntityText.Describe(bot)} towersFound={towers.Count} level={_level}");
     }
 
     protected override void Cleanup()
@@ -134,7 +158,7 @@ public sealed class LaneDrill : TimedDrill
             _cleaner.Forget(creep.Entity);
             if (EntityText.Safe(() => creep.Entity.IsValid)) creep.Entity.Remove();
         }
-        Log.Line($"lane: bot frames orb={_fireOrb} creep={_fireCreep} player={_firePlayer} damageToPlayer={_botDamage:F0} distance={(_bot != null && Pawn is { } me ? Vector3.Distance(_bot.Position, me.Position) : -1f):F0}");
+        Log.Line($"lane: bot frames orb={_fireOrb} creep={_fireCreep} wave={_fireWave} player={_firePlayer} choices hero={_heroChoices} creep={_creepChoices} damageToPlayer={_botDamage:F0} sight={_sightClear}/{_sightChecks} creepWidth={(_widthSamples == 0 ? 0f : _widthSum / _widthSamples):F0}/{_widthSamples} distance={(_bot != null && Pawn is { } me ? Vector3.Distance(_bot.Position, me.Position) : -1f):F0}");
         foreach (var body in _bodies)
             if (EntityText.Safe(() => body.IsValid)) body.Remove();
         _bodies.Clear();
@@ -153,10 +177,9 @@ public sealed class LaneDrill : TimedDrill
         _waveSent = true;
         for (var i = 0; i < _lane.CreepsPerSide; i++)
         {
-            var side = (i - (_lane.CreepsPerSide - 1) / 2f) * InitialSpacing;
             var ahead = i % 2 * InitialSpacing;
-            Spawn(PlayerTeam, side, ahead, _lane.InitialDistance);
-            Spawn(_enemyTeam, side, ahead, _lane.InitialDistance);
+            Spawn(PlayerTeam, i, ahead, _lane.InitialDistance);
+            Spawn(_enemyTeam, i, ahead, _lane.InitialDistance);
         }
     }
 
@@ -180,7 +203,7 @@ public sealed class LaneDrill : TimedDrill
             if (EntityText.Safe(() => (bool?)creep.Entity.IsValid) != true)
             {
                 _cleaner.ForgetIndex(creep.Index);
-                _spawns.Add((now + _lane.RespawnDelayMs, creep.Team));
+                _spawns.Add((now + _lane.RespawnDelayMs, creep.Team, creep.Place));
                 Note($"vanished team={creep.Team} at={creep.Position}");
                 continue;
             }
@@ -195,6 +218,7 @@ public sealed class LaneDrill : TimedDrill
             _orbs.Add(new Orb
             {
                 CreepTeam = creep.Team,
+                Place = creep.Place,
                 DeathMs = now,
                 Position = creep.Position,
                 BotContests = Random.NextDouble() < Level(_lane.BotContestChance),
@@ -202,6 +226,7 @@ public sealed class LaneDrill : TimedDrill
             });
         }
 
+        SampleWidth(now);
         TrackOrbs();
         for (var i = _orbs.Count - 1; i >= 0; i--)
         {
@@ -213,9 +238,9 @@ public sealed class LaneDrill : TimedDrill
         for (var i = _spawns.Count - 1; i >= 0; i--)
         {
             if (_spawns[i].AtMs > now) continue;
-            var team = _spawns[i].Team;
+            var (_, team, place) = _spawns[i];
             _spawns.RemoveAt(i);
-            Spawn(team);
+            Spawn(team, place);
         }
 
         var max = pawn.MaxHealth;
@@ -228,10 +253,12 @@ public sealed class LaneDrill : TimedDrill
         }
 
         HealFull(_bot);
+        UpdateSight(now, pawn);
         if (now >= _nextPostMs)
         {
             _nextPostMs = now + Random.Next(BotPostMinMs, BotPostMaxMs);
-            _botPost = Ground(_centre + _toEnemy * _lane.BotBack + _side * Between(-BotSideRange, BotSideRange));
+            _seenMs = now;
+            _botPost = PickPost(pawn);
         }
     }
 
@@ -346,7 +373,7 @@ public sealed class LaneDrill : TimedDrill
                 fire = true;
                 _fireCreep++;
             }
-            else if (_fight)
+            else
             {
                 if (now >= _nextErrorMs)
                 {
@@ -354,9 +381,20 @@ public sealed class LaneDrill : TimedDrill
                     var error = Level(_lane.BotAimError);
                     _aimError = new Vector3(Between(-error, error), Between(-error, error), Between(-error, error));
                 }
-                aim = player.EyePosition - new Vector3(0f, 0f, 20f) + _aimError;
-                fire = now % (BurstOnMs + BurstOffMs) < BurstOnMs;
-                if (fire) _firePlayer++;
+                Choose(now, bot);
+                var burst = now % (BurstOnMs + BurstOffMs) < BurstOnMs;
+                if (_waveTarget is { } creep)
+                {
+                    aim = creep.Position + new Vector3(0f, 0f, LookHeight);
+                    fire = burst;
+                    if (fire) _fireWave++;
+                }
+                else
+                {
+                    aim = Chest(player) + _aimError;
+                    fire = burst && _sight;
+                    if (fire) _firePlayer++;
+                }
             }
         }
 
@@ -378,7 +416,7 @@ public sealed class LaneDrill : TimedDrill
 
         foreach (var usercmd in args.Usercmds)
         {
-            Bots.SetMoveInput(usercmd, pawn, _fight ? _start + _side * StandInSide : _start, aim, false);
+            Bots.SetMoveInput(usercmd, pawn, _start + _side * StandInSide, aim, false);
             if (aim != null && Started) Press(usercmd, InputButton.Attack);
         }
     }
@@ -404,12 +442,18 @@ public sealed class LaneDrill : TimedDrill
         };
     }
 
-    void Spawn(int team, float? sideOffset = null, float ahead = 0f, float fromCentre = 0f)
+    float PlaceOffset(int place)
+    {
+        var last = _lane.CreepsPerSide - 1;
+        return last <= 0 ? 0f : (2f * place / last - 1f) * _lane.HalfWidth;
+    }
+
+    void Spawn(int team, int place, float ahead = 0f, float fromCentre = 0f)
     {
         var mine = team == PlayerTeam;
         var tower = mine ? _myTower : _enemyTower;
         var forward = mine ? _toEnemy : -_toEnemy;
-        var side = _side * (sideOffset ?? Between(-_lane.SideSpread, _lane.SideSpread));
+        var side = _side * (PlaceOffset(place) + Between(-_lane.WidthJitter, _lane.WidthJitter));
         var position = fromCentre > 0f ? Ground(_centre - forward * (fromCentre + ahead) + side) : tower + forward * (_lane.SpawnAhead + ahead) + side;
         var creep = CNPC_Trooper.Create(position, team, TrooperType.Normal);
         if (creep == null)
@@ -420,8 +464,80 @@ public sealed class LaneDrill : TimedDrill
 
         _cleaner.Keep(creep);
         creep.MoveTo(Ground(_centre - forward * _lane.FrontOffset + side));
-        _creeps.Add(new Creep { Entity = creep, Index = creep.EntityIndex, Team = team, Position = creep.Position });
-        Note($"trooper {EntityText.Describe(creep)} team={team} at {creep.Position} left={_spawns.Count}");
+        _creeps.Add(new Creep { Entity = creep, Index = creep.EntityIndex, Team = team, Place = place, Position = creep.Position });
+        Note($"trooper {EntityText.Describe(creep)} team={team} place={place} at {creep.Position} left={_spawns.Count}");
+    }
+
+    void Choose(long now, CCitadelPlayerPawn bot)
+    {
+        var lost = _waveTarget != null && !_creeps.Contains(_waveTarget) || _wantsHero && !_sight;
+        if (now < _nextChoiceMs && !lost) return;
+        if (now >= _nextChoiceMs)
+        {
+            _nextChoiceMs = now + Random.Next(ChoiceMinMs, ChoiceMaxMs);
+            _wantsHero = Random.NextDouble() < Level(_lane.BotHeroShare);
+            if (_wantsHero) _heroChoices++;
+            else _creepChoices++;
+        }
+
+        var eye = bot.EyePosition;
+        _waveTarget = _wantsHero && _sight
+            ? null
+            : _creeps
+                .Where(c => c.Team == PlayerTeam && Flat(c.Position - _centre).Length() < _lane.InitialDistance)
+                .OrderBy(c => Vector3.DistanceSquared(c.Position, eye))
+                .FirstOrDefault(c => Clear(eye, c.Position + new Vector3(0f, 0f, LookHeight)));
+    }
+
+    void UpdateSight(long now, CCitadelPlayerPawn pawn)
+    {
+        if (now < _nextSightMs || _bot == null) return;
+        _nextSightMs = now + SightMs;
+        _sight = Clear(_bot.EyePosition, Chest(pawn));
+        _sightChecks++;
+        if (_sight) _sightClear++;
+        if (_sight || _seenMs == 0) _seenMs = now;
+        else if (now - _seenMs > BlindMs) _nextPostMs = Math.Min(_nextPostMs, _seenMs + BlindRetryMs);
+    }
+
+    Vector3 PickPost(CCitadelPlayerPawn pawn)
+    {
+        var chest = Chest(pawn);
+        var fallback = _botPost;
+        for (var i = 0; i < PostTries; i++)
+        {
+            var post = Ground(_centre + _toEnemy * (_lane.BotBack + Between(-PostDepth, PostDepth)) + _side * Between(-BotSideRange, BotSideRange));
+            if (Clear(post + new Vector3(0f, 0f, PostEye), chest)) return post;
+            fallback = post;
+        }
+        return fallback;
+    }
+
+    static Vector3 Chest(CCitadelPlayerPawn pawn)
+    {
+        return pawn.EyePosition - new Vector3(0f, 0f, ChestDrop);
+    }
+
+    static bool Clear(Vector3 from, Vector3 to)
+    {
+        var trace = CGameTrace.Create();
+        Trace.SimpleTrace(from, to, RayType_t.Line, RnQueryObjectSet.Static, InteractionLayer.Solid, InteractionLayer.Trigger, InteractionLayer.None, CollisionGroup.Default, ref trace, null);
+        return !trace.StartInSolid && trace.Fraction >= 1f;
+    }
+
+    void SampleWidth(long now)
+    {
+        if (now < _nextSampleMs) return;
+        _nextSampleMs = now + SampleMs;
+        foreach (var team in new[] { PlayerTeam, _enemyTeam })
+        {
+            var offsets = _creeps
+                .Where(c => c.Team == team && Flat(c.Position - _centre).Length() < _lane.InitialDistance)
+                .Select(c => Vector3.Dot(c.Position - _centre, _side)).ToList();
+            if (offsets.Count < 3) continue;
+            _widthSamples++;
+            _widthSum += offsets.Max() - offsets.Min();
+        }
     }
 
     void TrackOrbs()
@@ -466,7 +582,7 @@ public sealed class LaneDrill : TimedDrill
     void Resolve(Orb orb, long now)
     {
         _orbs.Remove(orb);
-        _spawns.Add((now + _lane.RespawnDelayMs, orb.CreepTeam));
+        _spawns.Add((now + _lane.RespawnDelayMs, orb.CreepTeam, orb.Place));
     }
 
     Vector3 Tower(List<CBaseEntity> towers, int team)

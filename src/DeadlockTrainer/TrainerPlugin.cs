@@ -8,7 +8,7 @@ using DeadworksManaged.Api.Utils;
 
 namespace DeadlockTrainer;
 
-public class TrainerPlugin : DeadworksPluginBase
+public partial class TrainerPlugin : DeadworksPluginBase
 {
     const float AimSpawnMaxDistance = 1500f;
     const float AimSpawnMinDistance = 100f;
@@ -16,7 +16,8 @@ public class TrainerPlugin : DeadworksPluginBase
     const float SurfaceBackoff = 48f;
     const float NavSnapDistance = 400f;
     const string AimKind = "aim";
-    const int LaunchReadyPolls = 3;
+    const int LaunchReadyPolls = 1;
+    const string NoPanelCommands = "/drill aim | lane | parry | combo";
     const int LaunchNoPanelPolls = 8;
     const int LaunchStaleMinutes = 30;
     const int MenuRequestMs = 100;
@@ -204,6 +205,7 @@ public class TrainerPlugin : DeadworksPluginBase
     public override void OnGameFrame(bool simulating, bool firstTick, bool lastTick)
     {
         PollMenuRequest();
+        GuardSession("start", PollStart);
         if (_drill is { IsRunning: true }) Guard("frame", () => _drill.OnGameFrame());
         if (_drill is { IsRunning: false }) Guard("finish", FinishDrill);
         if (_session.Active) GuardSession("session", () => _session.OnGameFrame());
@@ -317,6 +319,12 @@ public class TrainerPlugin : DeadworksPluginBase
         {
             case "pick":
                 return OpenSetup(player);
+            case "begin":
+                return BeginStart(player);
+            case "side":
+                return ChooseSide(player, Part(parts, 1));
+            case "hero":
+                return ChooseHero(player, Part(parts, 1));
             case "new":
                 return _lastKind == AimKind ? OpenSetup(player) : OpenOptions(player, _lastKind);
             case "set":
@@ -402,8 +410,17 @@ public class TrainerPlugin : DeadworksPluginBase
     string ToggleMenu(CCitadelPlayerController player)
     {
         var slot = player.Slot;
-        var open = _ui.ToggleMenu(slot);
-        return open && !_ui.HasPanels(slot) ? L.T("Меню отправлено, но клиент не сообщил о поддержке панелей Deadworks", "The menu was sent, but the client did not report Deadworks panel support") : "";
+        if (!_ui.IsMenuOpen(slot))
+        {
+            if (!player.IsBot && !_ui.HasPanels(slot))
+            {
+                PrintNoPanels(player, NoPanelCommands);
+                return "";
+            }
+            if (EntityText.Safe(() => player.GetHeroPawn()) == null) return BeginStart(player);
+        }
+        _ui.ToggleMenu(slot);
+        return "";
     }
 
     string StartAim(CCitadelPlayerController player, string heroKey, string moveKey, string locationKey)
@@ -715,6 +732,7 @@ public class TrainerPlugin : DeadworksPluginBase
         WriteState();
         PollRemote();
         PollLaunch();
+        if (Human() is { } human) HoldPawn(human);
     }
 
     void WriteState()
@@ -740,16 +758,15 @@ public class TrainerPlugin : DeadworksPluginBase
             return;
         }
 
-        var human = Players.GetAllControllers().FirstOrDefault(c => !c.IsBot);
-        var pawn = human == null ? null : EntityText.Safe(() => human.GetHeroPawn());
-        if (human == null || pawn == null || pawn.Health <= 0)
+        var human = Human();
+        var panels = human != null && _ui.HasPanels(human.Slot);
+        if (human == null || !panels && HumanWithHero() == null)
         {
             _launchReadyPolls = 0;
             _launchNoPanelPolls = 0;
             return;
         }
 
-        var panels = _ui.HasPanels(human.Slot);
         if (panels)
         {
             if (++_launchReadyPolls < LaunchReadyPolls) return;
@@ -803,15 +820,18 @@ public class TrainerPlugin : DeadworksPluginBase
 
     string ApplyLaunch(CCitadelPlayerController player, string mode, string place, bool panels, string targetKey = "", string moveKey = "", IReadOnlyList<string>? options = null)
     {
-        var slot = player.Slot;
         if (DrillCatalog.Find(mode) is { } kind)
         {
             var setup = SetupFor(kind.Key);
             setup.SetInOrder(options ?? Array.Empty<string>());
+            _lastKind = kind.Key;
+            if (panels)
+            {
+                _picked = kind.Key;
+                return BeginStart(player) + $"выбор стороны открыт: {kind.Key} {setup.Keys}";
+            }
             if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
             TeleportToMid(player);
-            if (panels) return OpenOptions(player, kind.Key) + $"меню настройки открыто: {kind.Key} {setup.Keys}";
-            _lastKind = kind.Key;
             PrintNoPanels(player, $"/drill {kind.Key} {setup.Keys}");
             return $"без панелей: перенос в мид, подсказка в чат ({kind.Key} {setup.Keys})";
         }
@@ -819,22 +839,21 @@ public class TrainerPlugin : DeadworksPluginBase
         var location = place.Length == 0 ? null : AimCatalog.FindLocation(place);
         if (AimCatalog.FindTarget(targetKey) is { } target) _lastTarget = target;
         if (AimCatalog.FindMove(moveKey) is { } move) _lastMove = move;
-        if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
-        TeleportToMid(player);
         if (!panels)
         {
+            if (Config.CleanMapOnDrill && !_cleaner.Active) _cleaner.Apply();
+            TeleportToMid(player);
             PrintNoPanels(player, $"/drill aim {_lastTarget.Key} {_lastMove.Key}" + (location == null ? "" : " " + location.Key) + " (abrams|venator|haze, easy|medium|hard)");
             return "без панелей: перенос в мид, подсказка в чат" + (location == null ? "" : $" ({location.Key})");
         }
+        _picked = mode == AimKind ? AimKind : "";
         if (mode == AimKind)
         {
+            _lastKind = AimKind;
             if (location != null) _lastLocation = location;
-            OpenSetup(player);
-            return $"меню настройки тренировки открыто ({(_lastLocation ?? AimCatalog.Locations[0]).Key} {_lastTarget.Key} {_lastMove.Key})";
         }
-
-        _ui.ShowMenuPage(slot, TrainerUi.MainPage);
-        return "главное меню открыто";
+        BeginStart(player);
+        return $"выбор стороны открыт: {mode} ({(_lastLocation ?? AimCatalog.Locations[0]).Key} {_lastTarget.Key} {_lastMove.Key})";
     }
 
     static void PrintNoPanels(CCitadelPlayerController player, string command)
@@ -852,9 +871,13 @@ public class TrainerPlugin : DeadworksPluginBase
 
     void GreetHuman()
     {
-        if (Players.GetAllControllers().All(c => c.IsBot)) _greetedSlot = -1;
-        var human = HumanWithHero();
-        if (human == null || human.Slot == _greetedSlot)
+        var human = Human();
+        if (human == null)
+        {
+            _greetedSlot = -1;
+            _picked = "";
+        }
+        if (human == null || human.Slot == _greetedSlot || !_ui.HasPanels(human.Slot) && HumanWithHero() == null)
         {
             _launchReadyPolls = 0;
             _launchNoPanelPolls = 0;
@@ -874,11 +897,11 @@ public class TrainerPlugin : DeadworksPluginBase
     {
         if (!panels)
         {
-            PrintNoPanels(player, "/drill aim | lane | parry | combo");
+            PrintNoPanels(player, NoPanelCommands);
             return "no panels, chat hint";
         }
-        _ui.ShowMenuPage(player.Slot, TrainerUi.MainPage);
-        return "menu open";
+        BeginStart(player);
+        return "side menu open";
     }
 
     void PollMenuRequest()
@@ -903,20 +926,20 @@ public class TrainerPlugin : DeadworksPluginBase
         }
 
         UseLanguage(Part(words, 1), Part(words, 2), "");
-        var human = HumanWithHero();
-        Run("menu request", () => human == null ? "no hero" : RequestMenu(human));
+        var human = Human();
+        Run("menu request", () => human == null ? "no player" : RequestMenu(human));
     }
 
     string RequestMenu(CCitadelPlayerController player)
     {
         ToggleMenu(player);
-        return _ui.IsMenuOpen(player.Slot) ? "menu open" : "menu closed";
+        return _ui.IsMenuOpen(player.Slot) ? "menu open" : _ui.HasPanels(player.Slot) || player.IsBot ? "menu closed" : "no panels, chat hint";
     }
 
     MenuContext MenuContextFor(int slot)
     {
         var last = _lastKind == AimKind ? L.T("Аим", "Aim") : L.Stored(DrillCatalog.Find(_lastKind)?.Title ?? "");
-        return new MenuContext(_drill is { IsRunning: true }, _session.Active && _session.Slot == slot, last, _state.MenuKey);
+        return new MenuContext(_drill is { IsRunning: true }, _session.Active && _session.Slot == slot, last, _state.MenuKey, _picked, _start?.Team ?? _state.Side, _state.PlayerHero);
     }
 
     void RestoreState()
@@ -1057,6 +1080,32 @@ public class TrainerPlugin : DeadworksPluginBase
             if (DrillCatalog.Find(arg) != null)
                 return ApplyLaunch(controller, arg, "", words.Length <= 2 || words[2] != "nopanels", "", "", words.Skip(3).ToArray());
             return ApplyLaunch(controller, arg, words.Length > 2 ? words[2] : "", words.Length <= 3 || words[3] != "nopanels", words.Length > 4 ? words[4] : "", words.Length > 5 ? words[5] : "");
+        }
+
+        if (words[0] == "heroinfo")
+        {
+            foreach (var hero in PlayerCatalog.Sorted)
+            {
+                var data = ((Heroes)hero.Id).GetHeroData();
+                _drillLog.Line($"heroinfo: {hero.Key} " + (data == null ? "no data" : $"available={data.AvailableInGame} disabled={data.Disabled} state={data.DevelopmentState} limited={data.LimitedTesting} needs={data.NeedsTesting} dev={data.InDevelopment} ally={data.AllyBotDifficulty} enemy={data.EnemyBotDifficulty}"));
+            }
+            return "ok";
+        }
+
+        if (words[0] == "botadd")
+        {
+            var added = Bots.Add(Enum.TryParse<Heroes>(arg, true, out var wanted) ? wanted : Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false);
+            return $"{arg} pawn={EntityText.Describe(added)} hero={added?.HeroID}";
+        }
+
+        if (words[0] == "starttest")
+        {
+            var controller = Players.GetAllControllers().FirstOrDefault(c => c.IsBot && c.Slot == _start?.Slot)
+                ?? Bots.Add(Heroes.Haze, 2, Config.MidSpot.Position, BotDifficulty.Hard, assignLane: false)?.Controller
+                ?? throw new CommandException("stand-in bot failed");
+            _picked = words.Length > 3 ? words[3] : "";
+            ChooseSide(controller, arg);
+            return ChooseHero(controller, words.Length > 2 ? words[2] : "") + " @" + _ui.MenuPage(controller.Slot);
         }
 
         if (words[0] == "drillstop") return StopDrill();

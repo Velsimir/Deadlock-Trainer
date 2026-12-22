@@ -10,6 +10,8 @@ public sealed class InstallState
     public List<string> DeadworksFiles { get; set; } = new();
     public bool PluginCopied { get; set; }
     public bool GameInfoPatched { get; set; }
+    public int ClientVersion { get; set; }
+    public string ClientSha256 { get; set; } = "";
 }
 
 public sealed class GameInstall
@@ -40,7 +42,11 @@ public sealed class GameInstall
 
     public bool HasBundledPlugin => File.Exists(BundledPlugin);
 
-    public bool AnythingInstalled => _state.DeadworksFiles.Count > 0 || _state.PluginCopied || _state.GameInfoPatched;
+    public bool AnythingInstalled => _state.DeadworksFiles.Count > 0 || _state.PluginCopied || _state.GameInfoPatched || _state.ClientSha256.Length > 0;
+
+    public bool ClientPresent => GameInfoPatcher.BootstrapInstalled(_settings.DeadlockDir);
+
+    public bool Complete => DeadworksPresent && ClientPresent && PluginPresent && (!HasBundledPlugin || SameContent(BundledPlugin, InstalledPlugin));
 
     string StatePath => Path.Combine(_settings.DataDir, StateName);
 
@@ -70,6 +76,42 @@ public sealed class GameInstall
         {
             TryDelete(archive);
         }
+    }
+
+    public async Task<bool> EnsureClientAsync(bool update, Action<string> report, CancellationToken cancel)
+    {
+        var path = GameInfoPatcher.BootstrapPath(_settings.DeadlockDir);
+        var present = File.Exists(path);
+        if (present && (!update || _state.ClientSha256.Length == 0)) return false;
+        if (present && !ClientAddon.HashOf(path).Equals(_state.ClientSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            ForgetClient();
+            return false;
+        }
+
+        var manifest = await ClientAddon.LatestAsync(_settings.ClientApi, cancel);
+        if (manifest == null)
+        {
+            if (present) return false;
+            throw new InvalidOperationException(L.T("deadworks.net не отдал клиент Deadworks, попробуй позже.", "deadworks.net did not provide the Deadworks client, try again later."));
+        }
+        if (present && manifest.Version == _state.ClientVersion) return false;
+
+        report(L.T($"Скачиваю клиент Deadworks, версия {manifest.Version}…", $"Downloading the Deadworks client, version {manifest.Version}…"));
+        var content = await ClientAddon.DownloadAsync(manifest, cancel);
+        ClientAddon.Write(path, content);
+        _state.ClientVersion = manifest.Version;
+        _state.ClientSha256 = manifest.Sha256;
+        SaveState();
+        report(L.T($"Клиент Deadworks установлен, версия {manifest.Version}.", $"The Deadworks client is installed, version {manifest.Version}."));
+        return true;
+    }
+
+    void ForgetClient()
+    {
+        _state.ClientVersion = 0;
+        _state.ClientSha256 = "";
+        SaveState();
     }
 
     public void Reload()
@@ -136,6 +178,13 @@ public sealed class GameInstall
             if (!Inside(root, path) || !File.Exists(path)) continue;
             File.Delete(path);
             removed.Add(relative);
+        }
+
+        var client = GameInfoPatcher.BootstrapPath(_settings.DeadlockDir);
+        if (_state.ClientSha256.Length > 0 && File.Exists(client) && ClientAddon.HashOf(client).Equals(_state.ClientSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(client);
+            removed.Add(Path.GetRelativePath(root, client));
         }
 
         if (_state.PluginCopied)

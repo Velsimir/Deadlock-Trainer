@@ -30,6 +30,8 @@ public sealed class LauncherSettings
     public string UpdateRepo { get; set; } = "";
     public string DeadworksRepo { get; set; } = "Deadworks-net/deadworks";
     public string ReleaseApi { get; set; } = "https://api.github.com";
+    public string ClientApi { get; set; } = "https://api.deadworks.net";
+    public bool AutoInstall { get; set; } = true;
     public long SteamAccountId { get; set; }
     public bool AutoRefreshStats { get; set; } = true;
     public string AppLanguage { get; set; } = L.RussianKey;

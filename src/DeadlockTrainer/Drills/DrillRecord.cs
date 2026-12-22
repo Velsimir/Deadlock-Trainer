@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace DeadlockTrainer.Drills;
 
-public sealed record DrillRecord(string Drill, string Setup, string SetupText, string Reason, float Seconds, float Score, IReadOnlyList<(string Label, string Value)> Rows)
+public sealed record DrillRecord(string Drill, string Setup, string SetupText, string Reason, float Seconds, float Score, int Player, IReadOnlyList<(string Label, string Value)> Rows)
 {
     public bool Complete => Reason == "time";
 }
@@ -23,6 +23,7 @@ public static class DrillStore
             setup = record.Setup,
             setupText = record.SetupText,
             score = MathF.Round(record.Score, 1),
+            player = record.Player,
             rows = record.Rows.Select(r => new[] { r.Label, r.Value }).ToArray(),
         });
         File.AppendAllText(Path.Combine(dataDir, FileName), line + Environment.NewLine);
@@ -66,6 +67,7 @@ public static class DrillStore
                 Text(root, "reason"),
                 Number(root, "seconds"),
                 Number(root, "score"),
+                (int)Number(root, "player"),
                 list);
         }
         catch (JsonException)

@@ -12,7 +12,6 @@ public sealed class LauncherForm : FrameForm
     }
 
     const int StatusShownMs = 30000;
-    const string DeadworksSite = "https://deadworks.net";
 
     static readonly Size Smallest = new(1080, 720);
 
@@ -110,7 +109,7 @@ public sealed class LauncherForm : FrameForm
 
         _updateLink = new TextLink(Theme.Light, () => _ = UpdateSelfAsync());
         _deadworksLink = new TextLink(Theme.Light, () => _ = UpdateDeadworksAsync());
-        _clientLink = new TextLink(Theme.LightMuted, () => OpenLink(DeadworksSite)) { Text = L.T("Меню в игре: нужен клиент Deadworks", "In-game menu: the Deadworks client is needed") };
+        _clientLink = new TextLink(Theme.Light, () => _ = SetupGameAsync()) { Text = L.T("Меню в игре: поставить клиент Deadworks", "In-game menu: install the Deadworks client") };
         _removeLink = new TextLink(Theme.LightMuted, RemoveFromGame) { Text = L.T("Удалить из игры", "Remove from the game") };
         _train = new TrainPage(Run, [_updateLink, _deadworksLink, _clientLink, _removeLink]) { Busy = () => _session.GameRunning };
 
@@ -158,6 +157,7 @@ public sealed class LauncherForm : FrameForm
         base.OnLayout(e);
         if (_settingsPage == null || ClientSize.Width == 0) return;
         _side.SetBounds(0, 0, SideWidth + SidePanel.Overlap, ClientSize.Height);
+        PlaceServer();
         Backdrop.Fit(new Rectangle(SideWidth, 0, ClientSize.Width - SideWidth, ClientSize.Height));
         foreach (var page in Pages()) page.SetBounds(SideWidth, 0, ClientSize.Width - SideWidth, ClientSize.Height);
     }
@@ -177,8 +177,59 @@ public sealed class LauncherForm : FrameForm
         if (Offline) return;
         if (_settings.WindowMaximized) WindowState = FormWindowState.Maximized;
         _statsPage.LoadNames();
-        if (_settings.CheckUpdates) _ = CheckUpdatesAsync();
+        _ = OpenAsync();
         _statsPage.AutoRefresh();
+    }
+
+    async Task OpenAsync()
+    {
+        if (_settings.AutoInstall && _settings.DeadlockFound && !_busy && !_session.ServerRunning) await SetupGameAsync();
+        if (_settings.CheckUpdates && !IsDisposed) await CheckUpdatesAsync();
+    }
+
+    async Task SetupGameAsync()
+    {
+        if (_busy || !_settings.DeadlockFound) return;
+        _busy = true;
+        _train.CanRun = false;
+        var missing = !_install.Complete;
+        try
+        {
+            await _install.PrepareAsync(ConfirmDeadworks, text => SetStatus(text, Theme.Muted), _cancel.Token);
+            var changed = await _install.EnsureClientAsync(true, text => SetStatus(text, Theme.Muted), _cancel.Token);
+            if (changed && _session.GameRunning)
+                SetStatus(L.T("Клиент Deadworks установлен. Перезапусти Deadlock, чтобы в игре появилось меню.", "The Deadworks client is installed. Restart Deadlock to get the in-game menu."), Theme.Note);
+            else if (missing)
+                SetStatus(L.T("Всё для тренировок установлено, можно запускать.", "Everything for training is installed, you can start."), Theme.Note);
+        }
+        catch (OperationCanceledException) when (_cancel.IsCancellationRequested || !_settings.AutoInstall)
+        {
+        }
+        catch (Exception e)
+        {
+            if (missing) SetStatus(L.T("Установка не закончена: ", "Setup not finished: ") + Explain(e), Theme.Error);
+            else Log("Клиент Deadworks не обновлён: " + e.Message);
+        }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed)
+            {
+                _train.CanRun = true;
+                RefreshState();
+            }
+        }
+    }
+
+    string Explain(Exception e)
+    {
+        return e switch
+        {
+            UnauthorizedAccessException => L.T("Windows не дала записать файл в папку игры. Закрой Deadlock и Steam; если не поможет, запусти лаунчер от имени администратора. Папка: ", "Windows refused to write into the game folder. Close Deadlock and Steam; if it does not help, run the launcher as administrator. Folder: ") + _settings.DeadlockDir,
+            OperationCanceledException => L.T("сайт не ответил вовремя, попробуй ещё раз.", "the site did not answer in time, try again."),
+            HttpRequestException => L.T("нет связи с сайтом, проверь интернет и попробуй ещё раз (", "no connection to the site, check the internet and try again (") + e.Message + ")",
+            _ => e.Message,
+        };
     }
 
     public void StartAutomatically(TrainingMode mode, string location = "")
@@ -297,6 +348,14 @@ public sealed class LauncherForm : FrameForm
             }
 
             await _install.PrepareAsync(ConfirmDeadworks, text => SetStatus(text, Theme.Muted), _cancel.Token);
+            try
+            {
+                await _install.EnsureClientAsync(false, text => SetStatus(text, Theme.Muted), _cancel.Token);
+            }
+            catch (Exception e) when (!_cancel.IsCancellationRequested)
+            {
+                Log("Клиент Deadworks не установлен: " + e.Message);
+            }
 
             var result = await _session.StartAsync(mode, false, text => SetStatus(text, Theme.Muted), _cancel.Token);
             if (result == LaunchResult.GameWithoutPanels)
@@ -342,8 +401,8 @@ public sealed class LauncherForm : FrameForm
                 _ => L.T("Deadlock запускается и заходит на сервер.", "Deadlock is starting and joining the server."),
             };
             var next = GameInfoPatcher.BootstrapInstalled(_settings.DeadlockDir)
-                ? L.T($"Выбери героя — меню «{mode.Title}» откроется само. Клавиша {_settings.MenuKey} открывает его снова, лаунчер не закрывай.", $"Pick a hero — the {mode.Title} menu opens by itself. The {_settings.MenuKey} key opens it again; keep the launcher running.")
-                : L.T("Клиента Deadworks нет, меню в игре не покажется: выбери героя — команды придут в чат.", "There is no Deadworks client, so the in-game menu will not show: pick a hero and the commands will come in chat.");
+                ? L.T($"В игре выбери сторону, своего героя и тренировку. Клавиша {_settings.MenuKey} открывает меню снова, лаунчер не закрывай.", $"In the game choose the side, your hero and the training. The {_settings.MenuKey} key opens the menu again; keep the launcher running.")
+                : L.T("Клиент Deadworks не установился, меню в игре не покажется: выбери героя — команды придут в чат. Повторить установку — ссылка внизу.", "The Deadworks client was not installed, so the in-game menu will not show: pick a hero and the commands will come in chat. The link below retries the installation.");
             SetStatus($"{how} {next}", Theme.Note);
             if (result != LaunchResult.AlreadyOnServer || WindowState != FormWindowState.Minimized) WindowState = FormWindowState.Minimized;
         }
@@ -352,7 +411,7 @@ public sealed class LauncherForm : FrameForm
         }
         catch (Exception e)
         {
-            SetStatus(e.Message, Theme.Error);
+            SetStatus(Explain(e), Theme.Error);
         }
         finally
         {
@@ -462,14 +521,16 @@ public sealed class LauncherForm : FrameForm
         }
 
         var text = L.T(
-            $"Из папки игры уйдёт всё, что поставил этот лаунчер: сервер Deadworks, плагин тренажёра и блок в gameinfo.gi.\n\n{_settings.DeadlockDir}\n\nРезультаты тренировок и сам лаунчер останутся.",
-            $"Everything this launcher put into the game folder will be removed: the Deadworks server, the trainer plugin and the gameinfo.gi block.\n\n{_settings.DeadlockDir}\n\nTraining results and the launcher itself will stay.");
+            $"Из папки игры уйдёт всё, что поставил этот лаунчер: сервер и клиент Deadworks, плагин тренажёра и блок в gameinfo.gi.\n\n{_settings.DeadlockDir}\n\nРезультаты тренировок и сам лаунчер останутся.",
+            $"Everything this launcher put into the game folder will be removed: the Deadworks server and client, the trainer plugin and the gameinfo.gi block.\n\n{_settings.DeadlockDir}\n\nTraining results and the launcher itself will stay.");
         if (Dialog.Ask(this, L.T("Удалить тренажёр из игры?", "Remove the trainer from the game?"), text, true, L.T("Удалить", "Remove"), L.T("Отмена", "Cancel")) != 0) return;
 
         try
         {
             var removed = _install.Uninstall();
             foreach (var item in removed) LauncherLog.Line(_settings, "Удалено: " + item);
+            _settings.AutoInstall = false;
+            _settings.Save(nameof(LauncherSettings.AutoInstall), false);
             SetStatus(L.T($"Из папки игры убрано файлов: {removed.Count}. Список — в журнале лаунчера.", $"Files removed from the game folder: {removed.Count}. The list is in the launcher log."), Theme.Muted);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -481,11 +542,17 @@ public sealed class LauncherForm : FrameForm
 
     bool ConfirmDeadworks(ReleaseInfo release)
     {
+        if (_settings.AutoInstall) return true;
         Activate();
         var text = L.T(
             $"В папке игры нет сервера Deadworks — без него тренировки не запускаются. Лаунчер скачает его с GitHub и распакует в папку игры:\n\n{_settings.DeadlockDir}",
             $"There is no Deadworks server in the game folder, and trainings do not start without it. The launcher will download it from GitHub and unpack it into the game folder:\n\n{_settings.DeadlockDir}");
-        if (Dialog.Ask(this, L.T($"Скачать Deadworks {release.Tag}?", $"Download Deadworks {release.Tag}?"), text, false, L.T("Скачать", "Download"), L.T("Отмена", "Cancel")) == 0) return true;
+        if (Dialog.Ask(this, L.T($"Скачать Deadworks {release.Tag}?", $"Download Deadworks {release.Tag}?"), text, false, L.T("Скачать", "Download"), L.T("Отмена", "Cancel")) == 0)
+        {
+            _settings.AutoInstall = true;
+            _settings.Save(nameof(LauncherSettings.AutoInstall), true);
+            return true;
+        }
         SetStatus(L.T("Запуск отменён: сервер Deadworks не установлен.", "Start cancelled: the Deadworks server is not installed."), Theme.Muted);
         return false;
     }
@@ -528,6 +595,7 @@ public sealed class LauncherForm : FrameForm
     void OnTick()
     {
         if (TrainingResults.ChangedAt(_settings.DataDir) != _resultsAt) ShowDay();
+        if (!Offline && !_matchesPage.Visible && !_session.GameRunning) _statsPage.AutoRefresh();
         if (_busy) return;
         switch (_session.Tick())
         {
@@ -552,7 +620,7 @@ public sealed class LauncherForm : FrameForm
         _stop.Enabled = !_busy;
         _server.Text = server ? L.T("●  Сервер работает", "●  Server running") : L.T("●  Сервер выключен", "●  Server stopped");
         _server.ForeColor = server ? Color.FromArgb(127, 209, 138) : Theme.SideMuted;
-        _version.Location = new Point(Theme.S(20), (server ? _stop.Bottom + Theme.S(6) : _server.Bottom) + Theme.S(2));
+        PlaceServer();
 
         _updateLink.Text = _selfRelease == null ? "" : L.T("Обновить до ", "Update to ") + _selfRelease.Tag;
         _updateLink.Shown = _selfRelease != null;
@@ -562,6 +630,19 @@ public sealed class LauncherForm : FrameForm
         _removeLink.Shown = _install.AnythingInstalled;
         _train.PlaceLinks();
         if (!_busy && !server && !_train.Failed && _train.Status.Length > 0 && Environment.TickCount64 - _train.StatusSince > StatusShownMs) _train.SetStatus("", Theme.Muted);
+    }
+
+    void PlaceServer()
+    {
+        var bottom = _side.Height - Theme.S(16) - _version.Height;
+        _version.Location = new Point(Theme.S(20), bottom);
+        if (_session.ServerRunning)
+        {
+            bottom -= _stop.Height + Theme.S(8);
+            _stop.Top = bottom;
+        }
+        _server.Top = bottom - _server.Height - Theme.S(2);
+        _line.Top = _server.Top - Theme.S(12);
     }
 
     void SetStatus(string text, Color color)

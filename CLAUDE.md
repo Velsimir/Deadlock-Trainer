@@ -36,7 +36,7 @@
   (папка `launcher/` вне git, на рабочем столе ярлык «Deadlock Trainer Launcher»). Он пишет `data/launch.json`
   (`mode`, `location`, `language`, `names`, `menuKey`; настройки тренировки выбираются в меню игры), поднимает `deadworks.exe`, ждёт UDP 27067, запускает игру
   `steam.exe -applaunch 1422450 +connect 127.0.0.1:27067` и выключает сервер после выхода из игры.
-  Плагин (`PollLaunch`) ждёт игрока с героем и открывает меню режима. Режимы — `TrainingMode.All`.
+  Плагин (`PollLaunch`) ждёт игрока и открывает меню: сторона → герой → тренировка. Режимы — `TrainingMode.All`.
   Игра уже открыта — `GameConsole` выводит её окно вперёд, жмёт клавишу консоли (`ConsoleKey`, F7),
   вставляет `connect` из буфера и Enter; вход подтверждает `data/state.json` (`humans`, плагин пишет
   раз в секунду). Не зашёл за 30 с — предлагает перезапуск игры. Через Steam (`-applaunch`,

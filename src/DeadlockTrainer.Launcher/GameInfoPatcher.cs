@@ -15,9 +15,14 @@ public static class GameInfoPatcher
         return Path.Combine(deadlockDir, "game", "citadel", "gameinfo.gi");
     }
 
+    public static string BootstrapPath(string deadlockDir)
+    {
+        return Path.Combine(deadlockDir, "game", "citadel", "deadworks_mods", "pak01_dir.vpk");
+    }
+
     public static bool BootstrapInstalled(string deadlockDir)
     {
-        return File.Exists(Path.Combine(deadlockDir, "game", "citadel", "deadworks_mods", "pak01_dir.vpk"));
+        return File.Exists(BootstrapPath(deadlockDir));
     }
 
     public static bool EnsurePatched(string deadlockDir)
@@ -26,6 +31,8 @@ public static class GameInfoPatcher
         var content = File.ReadAllText(path);
         var patched = Render(content);
         if (patched == content) return false;
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly))
+            throw new InvalidOperationException(L.T("Файл gameinfo.gi помечен «только для чтения», без его правки меню в игре не появится. Сними пометку в свойствах файла: ", "The file gameinfo.gi is read-only, and the in-game menu needs it changed. Clear the mark in the file properties: ") + path);
 
         var folder = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(Path.Combine(deadlockDir, "game", "citadel", "deadworks_mods"));

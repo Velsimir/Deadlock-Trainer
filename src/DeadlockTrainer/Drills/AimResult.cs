@@ -16,7 +16,8 @@ public sealed record AimResult(
     int OutsideShots,
     string Hero,
     string Move,
-    string Location)
+    string Location,
+    int Player)
 {
     public bool Complete => Reason == "time";
 
@@ -53,6 +54,7 @@ public static class ResultStore
             hero = result.Hero,
             move = result.Move,
             location = result.Location,
+            player = result.Player,
             zonePercent = MathF.Round(result.ZonePercent),
             outsideShots = result.OutsideShots,
         });
@@ -97,7 +99,8 @@ public static class ResultStore
                 (int)Number(root, "outsideShots", 0f),
                 Text(root, "hero", ""),
                 Text(root, "move", ""),
-                Text(root, "location", DefaultLocation));
+                Text(root, "location", DefaultLocation),
+                (int)Number(root, "player", 0f));
         }
         catch (JsonException)
         {

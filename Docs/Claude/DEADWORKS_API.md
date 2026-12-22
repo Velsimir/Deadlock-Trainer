@@ -18,6 +18,10 @@
 - Души: `pawn.GetCurrency/SetCurrency(ECurrencyType.EGold, ...)`. Хук `OnModifyCurrency(ModifyCurrencyEvent)`.
 - Кулдауны: `pawn.ResetAllAbilityCooldowns()`, `pawn.ResetAbilityCooldown(EAbilitySlot.X)`.
 - Стамина: `pawn.SetStamina(...)`. Предметы: `pawn.AddItem("upgrade_...")`. Уровень: `pawn.Level`.
+- `SelectHero` на боте меняет героя за 0,1–0,3 с, но не действует на героев, закрытых для ботов
+  (`GetHeroData()`: `AllyBotDifficulty` 0 или −1 — Хлыст, Карман, Мираж, Синклер, Швейцар, Мина, Скиталец,
+  Венатор, Виктор) и помеченных `InDevelopment` (Буся, Виолетта). Замер 22.12.2026; у игрока не проверено.
+  `Precache.AddHero` на это не влияет.
 
 ## Боты и крипы
 

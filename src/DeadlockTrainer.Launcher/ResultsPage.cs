@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace DeadlockTrainer.Launcher;
 
-public sealed record AimRun(DateTime Time, string Target, string Move, string Location, bool Complete, double Seconds, int Shots, int Hits, double Accuracy, double HeadRate, int Damage, int ZonePercent);
+public sealed record AimRun(DateTime Time, string Target, string Move, string Location, bool Complete, double Seconds, int Shots, int Hits, double Accuracy, double HeadRate, int Damage, int ZonePercent, int Player);
 
 public static class AimOptions
 {
@@ -18,7 +18,7 @@ public static class AimOptions
     }
 }
 
-public sealed record DrillRun(DateTime Time, string Drill, string Setup, bool Complete, double Seconds, double Score, List<(string Label, string Value)> Rows);
+public sealed record DrillRun(DateTime Time, string Drill, string Setup, bool Complete, double Seconds, double Score, int Player, List<(string Label, string Value)> Rows);
 
 public static class TrainingResults
 {
@@ -55,7 +55,7 @@ public static class TrainingResults
                 foreach (var row in list.EnumerateArray())
                     if (row.ValueKind == JsonValueKind.Array && row.GetArrayLength() == 2) rows.Add((row[0].GetString() ?? "", row[1].GetString() ?? ""));
                 DateTime.TryParseExact(Json.Text(root, "time"), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time);
-                result.Add(new DrillRun(time, Json.Text(root, "drill"), Json.Text(root, "setupText"), Json.Text(root, "reason") == "time", Real(root, "seconds"), Real(root, "score"), rows));
+                result.Add(new DrillRun(time, Json.Text(root, "drill"), Json.Text(root, "setupText"), Json.Text(root, "reason") == "time", Real(root, "seconds"), Real(root, "score"), Json.Int(root, "player"), rows));
             }
             catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
@@ -89,7 +89,7 @@ public static class TrainingResults
                 if (Json.Text(root, "drill") != "aim" || shots <= 0) continue;
                 DateTime.TryParseExact(Json.Text(root, "time"), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time);
                 result.Add(new AimRun(time, Json.Text(root, "hero").ToLowerInvariant(), Json.Text(root, "move"), Json.Text(root, "location"), Json.Text(root, "reason") == "time",
-                    Real(root, "seconds"), shots, Json.Int(root, "hitShots"), Real(root, "accuracy"), Real(root, "headRate"), Json.Int(root, "damage"), root.TryGetProperty("zonePercent", out _) ? Json.Int(root, "zonePercent") : -1));
+                    Real(root, "seconds"), shots, Json.Int(root, "hitShots"), Real(root, "accuracy"), Real(root, "headRate"), Json.Int(root, "damage"), root.TryGetProperty("zonePercent", out _) ? Json.Int(root, "zonePercent") : -1, Json.Int(root, "player")));
             }
             catch (JsonException)
             {
@@ -107,6 +107,11 @@ public static class TrainingResults
 public sealed class ResultsPage : PageBase
 {
     const int Recent = 5;
+
+    public static string PlayerName(int id)
+    {
+        return PlayerCatalog.Find(id)?.Name ?? "";
+    }
 
     readonly LauncherSettings _settings;
     readonly BoardLabel _empty = new(Fonts.Large, Theme.Light, true);
@@ -323,7 +328,8 @@ sealed class DrillTable : Control
             var color = run.Complete ? Theme.Text : Theme.Muted;
             var top = y + Theme.S(7);
             TextRenderer.DrawText(g, $"{run.Time:dd.MM HH:mm}", Ui.Text, new Rectangle(pad, top, DateWidth, Line), color, Ui.Plain | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, L.Stored(run.Setup), Ui.Strong, new Rectangle(setupLeft, top, wide, Line), color, Ui.Plain | TextFormatFlags.VerticalCenter);
+            var setup = ResultsPage.PlayerName(run.Player) is { Length: > 0 } player ? player + "  ·  " + L.Stored(run.Setup) : L.Stored(run.Setup);
+            TextRenderer.DrawText(g, setup, Ui.Strong, new Rectangle(setupLeft, top, wide, Line), color, Ui.Plain | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(g, $"{run.Score:0}", Ui.Heading, new Rectangle(scoreLeft, top - Theme.S(2), ScoreWidth, Line + Theme.S(8)), run == _best ? Theme.GoodInk : color, Ui.Plain | TextFormatFlags.VerticalCenter);
             var tail = run == _best ? new Chip(L.T("рекорд", "record"), Tone.GoodSolid) : run.Complete ? default : new Chip(L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s"));
             if (tail.Text != null) Plates.Draw(g, tail, scoreLeft, top + Line + Theme.S(8));
@@ -370,14 +376,17 @@ sealed class ResultTiles : Painted, ISheets
 
 sealed class ResultTable : Control
 {
-    static readonly int[] Widths = [108, 84, 84, 116, 170, 82, 100, 0];
+    static readonly int[] Widths = [98, 112, 72, 74, 110, 118, 70, 84, 60];
 
     static string[] Titles => L.English
-        ? ["Date", "Target", "Bot", "Place", "Accuracy", "Head", "Hits", "Damage"]
-        : ["Дата", "Цель", "Бот", "Место", "Меткость", "В голову", "Попадания", "Урон"];
+        ? ["Date", "Hero", "Target", "Bot", "Place", "Accuracy", "Head", "Hits", "Damage"]
+        : ["Дата", "Герой", "Цель", "Бот", "Место", "Меткость", "В голову", "Попадания", "Урон"];
 
     static int Row => Theme.S(34);
     static int Header => Theme.S(26);
+    static int Bar => Theme.S(52);
+    static int Tail => Theme.S(118);
+    static int ShortTail => Theme.S(42);
 
     List<AimRun> _runs = new();
     AimRun? _best;
@@ -406,10 +415,12 @@ sealed class ResultTable : Control
         var pad = Theme.S(14);
         var x = pad;
         var titles = Titles;
-        var stretch = Math.Max(1f, (Width - Theme.S(190)) / (float)Theme.S(Widths.Sum()));
+        var shown = pad + Theme.S(Widths.Sum()) + Tail <= Width ? titles.Length : titles.Length - 1;
+        var wide = shown == titles.Length;
+        var stretch = Math.Max(1f, (Width - pad - (wide ? Tail : ShortTail)) / (float)Theme.S(Widths.Take(shown).Sum()));
         int Wide(int column) => (int)(Theme.S(Widths[column]) * stretch);
         var lefts = new int[titles.Length];
-        for (var i = 0; i < titles.Length; i++)
+        for (var i = 0; i < shown; i++)
         {
             lefts[i] = x;
             TextRenderer.DrawText(g, titles[i].ToUpperInvariant(), Ui.Caps, new Point(x, Theme.S(4)), Theme.Muted, Ui.Raw);
@@ -433,16 +444,17 @@ sealed class ResultTable : Control
             void Cell(int column, string text, Color fore) => TextRenderer.DrawText(g, text, Ui.Text, new Rectangle(lefts[column], y, Wide(column) - Theme.S(8), Row), fore, Ui.Plain | TextFormatFlags.VerticalCenter);
 
             Cell(0, $"{run.Time:dd.MM HH:mm}", color);
-            Cell(1, AimOptions.Name(AimOptions.Targets, run.Target), color);
-            Cell(2, AimOptions.Name(AimOptions.Moves, run.Move), color);
-            Cell(3, AimOptions.Name(AimOptions.Locations, run.Location), color);
+            Cell(1, ResultsPage.PlayerName(run.Player) is { Length: > 0 } player ? player : "—", color);
+            Cell(2, AimOptions.Name(AimOptions.Targets, run.Target), color);
+            Cell(3, AimOptions.Name(AimOptions.Moves, run.Move), color);
+            Cell(4, AimOptions.Name(AimOptions.Locations, run.Location), color);
             var grade = run.Complete ? Ui.Grade(run.Accuracy) : Theme.Border;
-            Ui.Bar(g, new Rectangle(lefts[4], y + (Row - Theme.S(10)) / 2, Theme.S(92), Theme.S(10)), run.Accuracy, grade, false);
-            Plates.Value(g, $"{run.Accuracy:0}%", new Rectangle(lefts[4] + Theme.S(100), y + (Row - Theme.S(20)) / 2, Theme.S(46), Theme.S(20)), run.Complete ? Plates.Grade(run.Accuracy) : Tone.Plain);
-            Cell(5, $"{run.HeadRate:0}%", color);
-            Cell(6, $"{run.Hits} / {run.Shots}", color);
-            var tail = run == _best ? new Chip(L.T("рекорд", "record"), Tone.GoodSolid) : run.Complete ? default : new Chip(L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s"));
-            TextRenderer.DrawText(g, run.Damage.ToString(), Ui.Text, new Rectangle(lefts[7], y, Theme.S(60), Row), color, Ui.Plain | TextFormatFlags.VerticalCenter);
+            Ui.Bar(g, new Rectangle(lefts[5], y + (Row - Theme.S(10)) / 2, Bar, Theme.S(10)), run.Accuracy, grade, false);
+            Plates.Value(g, $"{run.Accuracy:0}%", new Rectangle(lefts[5] + Bar + Theme.S(8), y + (Row - Theme.S(20)) / 2, Theme.S(46), Theme.S(20)), run.Complete ? Plates.Grade(run.Accuracy) : Tone.Plain);
+            Cell(6, $"{run.HeadRate:0}%", color);
+            Cell(7, $"{run.Hits} / {run.Shots}", color);
+            var tail = run == _best ? new Chip(L.T("рекорд", "record"), Tone.GoodSolid) : run.Complete ? default : new Chip(wide ? L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s") : L.T($"{run.Seconds:0} с", $"{run.Seconds:0} s"));
+            if (wide) Cell(8, run.Damage.ToString(), color);
             if (tail.Text != null) Plates.Draw(g, tail, Width - Plates.Width(tail) - Theme.S(6), y + (Row - Plates.Height) / 2);
         }
     }

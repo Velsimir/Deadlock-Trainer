@@ -10,16 +10,31 @@ public sealed class RateLimitException : Exception
     }
 }
 
+public sealed class SiteSilentException : HttpRequestException
+{
+    public SiteSilentException() : base(L.T("deadlock-api.com не отвечает. Проверь интернет и нажми «Обновить» ещё раз.", "deadlock-api.com is not responding. Check the internet and press Refresh again."))
+    {
+    }
+}
+
 public sealed class DeadlockApi
 {
+    const int SilentRequests = 4;
+    const int MaxResponseBytes = 256 * 1024 * 1024;
+
     static readonly HttpClient Http = Create();
 
     readonly string _base;
+    readonly TimeSpan _wait;
+    int _silent;
 
-    public DeadlockApi(string apiBase)
+    public DeadlockApi(StatsRules rules)
     {
-        _base = apiBase.TrimEnd('/');
+        _base = rules.ApiBase.TrimEnd('/');
+        _wait = TimeSpan.FromSeconds(Math.Max(1, rules.RequestSeconds));
     }
+
+    public bool Silent => _silent >= SilentRequests;
 
     public Task<JsonDocument?> HistoryAsync(long accountId, CancellationToken cancel)
     {
@@ -63,22 +78,43 @@ public sealed class DeadlockApi
 
     public Task<byte[]> BytesAsync(string url, CancellationToken cancel)
     {
-        return Http.GetByteArrayAsync(url, cancel);
+        return WaitAsync(token => Http.GetByteArrayAsync(url, token), cancel);
     }
 
-    async Task<JsonDocument?> GetAsync(string path, CancellationToken cancel)
+    Task<JsonDocument?> GetAsync(string path, CancellationToken cancel)
     {
-        using var response = await Http.GetAsync(_base + path, HttpCompletionOption.ResponseHeadersRead, cancel);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new RateLimitException();
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(cancel);
-        return await JsonDocument.ParseAsync(stream, default, cancel);
+        return WaitAsync(async token =>
+        {
+            using var response = await Http.GetAsync(_base + path, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new RateLimitException();
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(token);
+            return await JsonDocument.ParseAsync(stream, default, token);
+        }, cancel);
+    }
+
+    async Task<T> WaitAsync<T>(Func<CancellationToken, Task<T>> request, CancellationToken cancel)
+    {
+        if (Silent) throw new SiteSilentException();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(_wait);
+        try
+        {
+            var result = await request(limit.Token);
+            Interlocked.Exchange(ref _silent, 0);
+            return result;
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            Interlocked.Increment(ref _silent);
+            throw new SiteSilentException();
+        }
     }
 
     static HttpClient Create()
     {
-        var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All }) { Timeout = TimeSpan.FromSeconds(60) };
+        var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All }) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = MaxResponseBytes };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("DeadlockTrainerLauncher");
         return client;
     }

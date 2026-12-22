@@ -11,6 +11,8 @@ public sealed class MenuState
     public string Names { get; set; } = "";
     public string MenuKey { get; set; } = "";
     public string Kind { get; set; } = "aim";
+    public int Side { get; set; } = 2;
+    public string PlayerHero { get; set; } = "";
     public string Location { get; set; } = "";
     public string Hero { get; set; } = "";
     public string Move { get; set; } = "";

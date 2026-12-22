@@ -83,11 +83,6 @@ public static class DrillCatalog
             new DrillChoice("green", "Зелёная линия", "Крипы обеих сторон сходятся в центре зелёной линии"),
         }),
         new DrillOption("level", "Бот-соперник", Levels),
-        new DrillOption("fight", "Поведение бота", new[]
-        {
-            new DrillChoice("off", "Только крипы и сферы", "Бот добивает твоих крипов и стреляет по сферам, тебя не трогает"),
-            new DrillChoice("on", "Ещё стреляет по тебе", "Между крипами и сферами бот стреляет по тебе; смерть — возврат к вышке и штраф"),
-        }),
     });
 
     public static readonly DrillKind Parry = new("parry", "Парри", new[]

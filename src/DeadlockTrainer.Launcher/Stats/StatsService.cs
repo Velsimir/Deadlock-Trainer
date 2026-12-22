@@ -59,7 +59,7 @@ public static class StatsService
         var accountId = AccountId(settings);
         if (accountId == 0) throw new InvalidOperationException(L.T("Не нашёл аккаунт Steam на этом компьютере. Впиши его номер в разделе «Настройки».", "No Steam account found on this computer. Enter its number in Settings."));
 
-        var api = new DeadlockApi(rules.ApiBase);
+        var api = new DeadlockApi(rules);
         progress(L.T("Загружаю историю матчей…", "Loading match history…"));
         List<MatchRecord> matches;
         using (var history = await api.HistoryAsync(accountId, cancel))
@@ -74,6 +74,7 @@ public static class StatsService
         var missing = matches.Where(m => !m.Complete).ToList();
         var done = 0;
         var limited = false;
+        var failed = false;
         using var gate = new SemaphoreSlim(Parallel);
         await Task.WhenAll(missing.Select(async match =>
         {
@@ -90,6 +91,7 @@ public static class StatsService
             }
             catch (Exception e) when (e is HttpRequestException or JsonException || e is TaskCanceledException && !cancel.IsCancellationRequested)
             {
+                failed = true;
             }
             finally
             {
@@ -116,6 +118,7 @@ public static class StatsService
         var heroes = matches.SelectMany(m => m.Lethal.Select(s => s.HeroId).Concat(m.Enemies).Append(m.HeroId)).Where(id => id != 0).Distinct();
         await Pictures.DownloadAsync(api, settings.DataDir, Pictures.Heroes, heroes.Select(id => (id.ToString(), catalog.HeroImages.TryGetValue(id, out var url) ? url : "")), cancel);
         if (limited) report.Note = (report.Note + L.T(" Сайт ограничил число запросов — нажми «Обновить» позже.", " The site is limiting requests — press Refresh later.")).Trim();
+        else if (failed) report.Note = (report.Note + L.T(" Сайт отдал не всё — нажми «Обновить» позже.", " The site did not return everything — press Refresh later.")).Trim();
         File.WriteAllText(Path.Combine(settings.DataDir, StatsReport.FileName), JsonSerializer.Serialize(report, StatsRules.WriteOptions));
         return report;
     }

@@ -15,6 +15,7 @@ public abstract class TimedDrill : DrillBase
     protected readonly TrainerUi Ui;
     protected readonly Random Random = new();
 
+    int _playerHero;
     int _hudToken;
     int _lastCount = -1;
     long _goMs;
@@ -83,6 +84,7 @@ public abstract class TimedDrill : DrillBase
         var pawn = Player.GetHeroPawn() ?? throw new CommandException(L.T("Нет героя: сначала зайди в игру", "No hero: join the game first"));
         PlayerSlot = Player.Slot;
         PlayerIndex = pawn.EntityIndex;
+        _playerHero = (int)pawn.HeroID;
         PlayerTeam = pawn.TeamNum;
         StandIn = Player.IsBot;
 
@@ -97,7 +99,7 @@ public abstract class TimedDrill : DrillBase
         Ui.SetHud(PlayerSlot, "stats", L.Stored(Setup.Text));
         IsRunning = true;
         UpdateCountdown(now);
-        Log.Line($"{Name}: start setup=[{Setup.Keys}] player#{PlayerIndex} team={PlayerTeam} standIn={StandIn} duration={DurationSeconds} panels={!_chat}");
+        Log.Line($"{Name}: start setup=[{Setup.Keys}] player#{PlayerIndex} hero={_playerHero} team={PlayerTeam} standIn={StandIn} duration={DurationSeconds} panels={!_chat}");
     }
 
     public override void Stop(string reason)
@@ -113,9 +115,10 @@ public abstract class TimedDrill : DrillBase
         if (Started && reason != "unload")
         {
             var rows = Rows();
-            var record = new DrillRecord(Name, Setup.Id, Setup.Text, reason, seconds, Score, rows);
+            if (EntityText.Safe(() => Player.GetHeroPawn()) is { } own) _playerHero = (int)own.HeroID;
+            var record = new DrillRecord(Name, Setup.Id, Setup.Text, reason, seconds, Score, _playerHero, rows);
             Record = record;
-            Log.Line($"{Name}: stop reason={reason} seconds={seconds:F1} score={record.Score:F1} | {string.Join("; ", rows.Select(r => r.Label + " " + r.Value))}");
+            Log.Line($"{Name}: stop reason={reason} seconds={seconds:F1} score={record.Score:F1} player={_playerHero} | {string.Join("; ", rows.Select(r => r.Label + " " + r.Value))}");
             try
             {
                 Best = DrillStore.Best(Config.DataDir, Name, Setup.Id);

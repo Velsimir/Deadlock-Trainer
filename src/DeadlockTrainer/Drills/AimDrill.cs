@@ -45,6 +45,7 @@ public sealed class AimDrill : DrillBase
     int _botSlot = -1;
     int _botIndex = -1;
     int _playerIndex = -1;
+    int _playerHero;
     int _lastCount = -1;
     int _escapes;
     long _goMs;
@@ -112,6 +113,7 @@ public sealed class AimDrill : DrillBase
         _playerSlot = _player.Slot;
         _standIn = _player.IsBot;
         _playerIndex = pawn.EntityIndex;
+        _playerHero = (int)pawn.HeroID;
 
         pawn.TeleportWithView(_spot.Position, new Vector3(0f, _spot.Yaw, 0f));
 
@@ -151,7 +153,7 @@ public sealed class AimDrill : DrillBase
         UpdateCountdown(now);
 
         _log.Line($"aim: visuals zone={(_zone == null ? "off" : _zone.Center.ToString())} zoneRadius={_zone?.Radius}");
-        _log.Line($"aim: start location={_location.Key} hero={_target.Key} move={_move.Key} bot={EntityText.Describe(bot)} slot={_botSlot} player#{_playerIndex} spot={_spot.Position} spawn={spawn} center={mover.Center} radius={mover.Radius} duration={_aim.DurationSeconds} panels={!_chatCountdown}");
+        _log.Line($"aim: start location={_location.Key} hero={_target.Key} move={_move.Key} player={_playerHero} bot={EntityText.Describe(bot)} slot={_botSlot} player#{_playerIndex} spot={_spot.Position} spawn={spawn} center={mover.Center} radius={mover.Radius} duration={_aim.DurationSeconds} panels={!_chatCountdown}");
     }
 
     public override void Stop(string reason)
@@ -178,7 +180,8 @@ public sealed class AimDrill : DrillBase
 
         if (started && reason != "unload")
         {
-            var result = new AimResult(reason, seconds, _shots, _hitShots, _headshots, _pelletHits, _damage, accuracy, headRate, zonePercent, _outsideShots, _target.Key, _move.Key, _location.Key);
+            if (EntityText.Safe(() => _player.GetHeroPawn()) is { } own) _playerHero = (int)own.HeroID;
+            var result = new AimResult(reason, seconds, _shots, _hitShots, _headshots, _pelletHits, _damage, accuracy, headRate, zonePercent, _outsideShots, _target.Key, _move.Key, _location.Key, _playerHero);
             Result = result;
             try
             {

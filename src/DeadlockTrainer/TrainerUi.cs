@@ -6,7 +6,7 @@ namespace DeadlockTrainer;
 
 public sealed record AimChoice(string Location, string Hero, string Move);
 
-public sealed record MenuContext(bool Running, bool Training, string LastTitle, string MenuKey);
+public sealed record MenuContext(bool Running, bool Training, string LastTitle, string MenuKey, string Picked, int Side, string Hero);
 
 public sealed record ResultsView(string Setup, string Status, bool Complete, bool Record, IReadOnlyList<(string Label, string Now, string Best)> Rows)
 {
@@ -74,6 +74,8 @@ public sealed class TrainerUi
     public const string ResultsPage = "results";
     public const string OptionsPage = "options";
     public const string ToolsPage = "tools";
+    public const string SidePage = "side";
+    public const string HeroPage = "hero";
 
     const string ClickEvent = "cmd";
     const string CountdownKey = "countdown";
@@ -387,6 +389,8 @@ public sealed class TrainerUi
         if (page == SetupPage && _choice.TryGetValue(slot, out var choice)) return SetupLayout(choice);
         if (page == ResultsPage && _results.TryGetValue(slot, out var view)) return ResultsLayout(view);
         if (page == OptionsPage && _options.TryGetValue(slot, out var setup)) return OptionsLayout(setup);
+        if (page == SidePage) return SideLayout(_context(slot));
+        if (page == HeroPage) return HeroLayout(_context(slot));
         return page == ToolsPage ? ToolsLayout() : MainLayout(_context(slot));
     }
 
@@ -495,11 +499,11 @@ public sealed class TrainerUi
                 .WithStyle("margin-bottom", "8px")
                 .WithStyle("padding", "10px 14px")
                 .WithStyle("background-color", Clip)
-                .WithStyle("border", "1px solid " + Line)
+                .WithStyle("border", key == context.Picked ? SelectedBorder : "1px solid " + Line)
                 .WithHoverStyle("background-color", ClipHover)
                 .WithPressStyle("background-color", ClipPress);
             card.Add(
-                UI.Label("trainer_kind_title_" + key, title)
+                UI.Label("trainer_kind_title_" + key, key == context.Picked ? title + L.T("  ·  выбрано в лаунчере", "  ·  picked in the launcher") : title)
                     .WithStyle("font-family", TypeFont)
                     .WithStyle("font-size", "21px")
                     .WithStyle("font-weight", "bold")
@@ -513,10 +517,84 @@ public sealed class TrainerUi
 
         if (!context.Running) root.Add(PlainButton("trainer_btn_repeat", L.T("Повторить: ", "Repeat: ") + context.LastTitle, "repeat").WithStyle("margin-top", "8px"));
         if (context.Training && !context.Running) root.Add(PlainButton("trainer_btn_exit", L.T("Выйти из режима тренировки", "Leave training mode"), "exit"));
+        if (!context.Running) root.Add(PlainButton("trainer_btn_begin", L.T("Сменить сторону и героя", "Change side and hero"), "begin"));
         root.Add(PlainButton("trainer_btn_tools", L.T("Инструменты", "Tools"), "tools"));
         root.Add(PlainButton("trainer_btn_close", L.T("Закрыть меню", "Close the menu"), "close"));
         if (context.MenuKey.Length > 0)
             root.Add(Hint("trainer_menu_key", L.T($"{context.MenuKey} — открыть или закрыть это меню, пока работает лаунчер", $"{context.MenuKey} opens and closes this menu while the launcher is running")).WithStyle("color", Faded));
+        root.Add(StatusLabel());
+        return root;
+    }
+
+    static UIContainer CenterWindow(string width)
+    {
+        return Window("trainer_menu_root")
+            .WithStyle("horizontal-align", "center")
+            .WithStyle("vertical-align", "center")
+            .WithStyle("width", width);
+    }
+
+    static UINode SideLayout(MenuContext context)
+    {
+        var root = CenterWindow("660px");
+        root.Add(Title("trainer_side_title", L.T("Выбери сторону", "Choose your side")));
+        var row = UI.Horizontal("trainer_side_row").WithStyle("margin-bottom", "10px");
+        for (var i = 0; i < PlayerCatalog.Sides.Length; i++)
+        {
+            var side = PlayerCatalog.Sides[i];
+            row.Add(OptionButton("trainer_side_" + side.Team, side.Name, side.Team == 2 ? Amber : Blue, "side:" + side.Team, side.Team == context.Side, "308px", i == PlayerCatalog.Sides.Length - 1)
+                .WithStyle("height", "110px")
+                .WithTextStyle("font-size", "25px"));
+        }
+        root.Add(row);
+        root.Add(Hint("trainer_side_hint", L.T("Дальше — твой герой и тренировка", "Next: your hero and the training")).WithStyle("color", Faded).WithStyle("margin-bottom", "10px"));
+        root.Add(PlainButton("trainer_btn_close", L.T("Закрыть меню", "Close the menu"), "close"));
+        root.Add(StatusLabel());
+        return root;
+    }
+
+    static UINode HeroLayout(MenuContext context)
+    {
+        const int columns = 11;
+        const int cell = 98;
+        const int gap = 6;
+        var root = CenterWindow($"{columns * (cell + gap) - gap + 38}px");
+        root.Add(Title("trainer_hero_title", L.T("Выбери своего героя", "Choose your hero")));
+        var heroes = PlayerCatalog.Sorted.ToList();
+        for (var start = 0; start < heroes.Count; start += columns)
+        {
+            var row = UI.Horizontal("trainer_hero_row_" + start).WithStyle("margin-bottom", gap + "px");
+            for (var i = start; i < Math.Min(start + columns, heroes.Count); i++)
+            {
+                var hero = heroes[i];
+                var card = UI.Button("trainer_hero_" + hero.Key, "", ClickEvent, "hero:" + hero.Key)
+                    .WithStyle("flow-children", "down")
+                    .WithStyle("width", cell + "px")
+                    .WithStyle("margin-right", i == start + columns - 1 ? "0px" : gap + "px")
+                    .WithStyle("padding", "4px")
+                    .WithStyle("background-color", Clip)
+                    .WithStyle("border", hero.Key == context.Hero ? SelectedBorder : IdleBorder)
+                    .WithHoverStyle("background-color", ClipHover)
+                    .WithPressStyle("background-color", ClipPress);
+                card.Add(
+                    UI.Image("trainer_hero_img_" + hero.Key, hero.Image)
+                        .WithStyle("horizontal-align", "center")
+                        .WithStyle("width", "80px")
+                        .WithStyle("height", "109px")
+                        .WithStyle("background-color", Plate),
+                    UI.Label("trainer_hero_name_" + hero.Key, hero.Name)
+                        .WithStyle("width", "100%")
+                        .WithStyle("height", "34px")
+                        .WithStyle("margin-top", "3px")
+                        .WithStyle("text-align", "center")
+                        .WithStyle("font-size", "14px")
+                        .WithStyle("font-weight", "bold")
+                        .WithStyle("color", Ink));
+                row.Add(card);
+            }
+            root.Add(row);
+        }
+        root.Add(PlainButton("trainer_btn_begin", L.T("Назад к выбору стороны", "Back to the sides"), "begin").WithStyle("margin-top", "8px"));
         root.Add(StatusLabel());
         return root;
     }

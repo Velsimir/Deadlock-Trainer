@@ -5,6 +5,8 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class StatsPage : PageBase
 {
+    const int RetryMinutes = 15;
+
     static int DeathsHeight => Theme.S(92);
     static int Raise => Theme.S(6);
     static int StampRoom => Theme.S(24);
@@ -26,6 +28,7 @@ public sealed class StatsPage : PageBase
     StatsData? _data;
     StatsReport? _report;
     bool _busy;
+    DateTime _nextTryUtc;
 
     public StatsPage(LauncherSettings settings) : base(L.T("Дело: статистика", "Case: statistics"), "page-stats")
     {
@@ -33,6 +36,9 @@ public sealed class StatsPage : PageBase
         _refresh = Ui.Flat(L.T("Обновить", "Refresh"), Theme.Card, Theme.CardHover, Theme.Text, Ui.SmallButton);
         _refresh.Width = _refresh.FitWidth;
         _refresh.Click += (_, _) => _ = RefreshAsync();
+        _tips.SetToolTip(_refresh, L.T(
+            "Матчи берутся с deadlock-api.com. Прямо из Steam сайт получает историю только тех, у кого в друзьях его бот; остальные матчи появляются там не сразу и не все.\nПока лаунчер открыт и игра закрыта, статистика проверяется сама.",
+            "Matches come from deadlock-api.com. It reads the history straight from Steam only for players who added its bot as a friend; other matches appear there later, and not all of them.\nWhile the launcher is open and the game is closed, statistics are checked automatically."));
         _mode.Width = Theme.S(150);
         _mode.Changed += Render;
         _hero.Width = Theme.S(190);
@@ -61,7 +67,7 @@ public sealed class StatsPage : PageBase
 
     public void AutoRefresh()
     {
-        if (_full == null || _busy || !_settings.AutoRefreshStats) return;
+        if (_full == null || _busy || !_settings.AutoRefreshStats || DateTime.UtcNow < _nextTryUtc) return;
         var hours = (_data?.Rules ?? StatsRules.Load()).AutoRefreshHours;
         if (_data == null || hours > 0 && DateTime.UtcNow - _full.BuiltUtc > TimeSpan.FromHours(hours)) _ = RefreshAsync();
     }
@@ -126,8 +132,11 @@ public sealed class StatsPage : PageBase
         _data = StatsData.Load(_settings, _full);
         if (_data != null && _full is { InCurrentLanguage: false } or { Version: not StatsReport.CurrentVersion }) _full = _data.Build(new MatchFilter());
         var all = L.T("все", "all");
-        _mode.SetOptions([(all, "0"), (L.T("рейтинг", "ranked"), MatchFilter.Ranked.ToString()), (L.T("обычные", "unranked"), MatchFilter.Normal.ToString())], "0");
-        _hero.SetOptions(new[] { (all, "0") }.Concat(_data?.Heroes() ?? []), "0");
+        var hero = _hero.Value;
+        var mode = _mode.Value;
+        _mode.SetOptions([(all, "0"), (L.T("рейтинг", "ranked"), MatchFilter.Ranked.ToString()), (L.T("обычные", "unranked"), MatchFilter.Normal.ToString())], _data != null && mode is { Length: > 0 } ? mode : "0");
+        var heroes = _data?.Heroes() ?? [];
+        _hero.SetOptions(new[] { (all, "0") }.Concat(heroes), heroes.Any(h => h.Value == hero) ? hero : "0");
         Render();
         ReportChanged?.Invoke();
     }
@@ -159,7 +168,7 @@ public sealed class StatsPage : PageBase
             return;
         }
 
-        var updated = L.T("обновлено", "updated") + $" {_full.BuiltUtc.ToLocalTime():dd.MM HH:mm}";
+        var updated = L.T("проверено", "checked") + $" {_full.BuiltUtc.ToLocalTime():dd.MM HH:mm}";
         if (_report is not { Matches: > 0 } r)
         {
             Subtitle(L.T($"Отобрано 0 из {_full.Matches} · {updated}", $"0 of {_full.Matches} selected · {updated}"));
@@ -168,7 +177,7 @@ public sealed class StatsPage : PageBase
 
         var note = r.Note.Length > 0 ? " · " + r.Note : "";
         var shown = filtered ? L.T($"Отобрано {r.Matches} из {_full.Matches}", $"{r.Matches} of {_full.Matches} selected") : L.T($"Последние {Ui.Matches(r.Matches)}", $"Last {Ui.Matches(r.Matches)}");
-        Subtitle($"{shown} · {Day(r.FromUnix):dd.MM} – {Day(r.ToUnix):dd.MM} · {updated}{note}");
+        Subtitle($"{shown} · {L.T("последний на сайте", "latest on the site")} {Day(r.ToUnix):dd.MM HH:mm} · {updated}{note}");
         _tiles.Display(r);
         _deaths.Display(r);
         _lanesCaption.Text = L.T($"К {Ui.Clock(r.SnapshotSeconds)} НЕ ХУЖЕ СОПЕРНИКОВ, % МАТЧЕЙ", $"LEVEL OR AHEAD BY {Ui.Clock(r.SnapshotSeconds)}, % OF MATCHES");
@@ -191,13 +200,18 @@ public sealed class StatsPage : PageBase
         {
             Subtitle(L.T("Загружаю названия героев и предметов…", "Loading hero and item names…"), Theme.Note);
             var rules = StatsRules.Load();
-            await Task.Run(() => Catalog.LoadAsync(new DeadlockApi(rules.ApiBase), rules, _settings.DataDir, _cancel.Token));
+            await Task.Run(() => Catalog.LoadAsync(new DeadlockApi(rules), rules, _settings.DataDir, _cancel.Token));
             if (IsDisposed) return;
             Load(_full);
             if (_full is { InCurrentLanguage: false }) Subtitle(L.T("Названия не загружены: проверь интернет и нажми «Обновить».", "Names were not loaded: check the internet and press Refresh."), Theme.Error);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_cancel.IsCancellationRequested)
         {
+        }
+        catch (Exception e)
+        {
+            LauncherLog.Line(_settings, "Названия не загружены: " + e.Message);
+            if (!IsDisposed) Subtitle(L.T("Названия не загружены: ", "Names were not loaded: ") + e.Message, Theme.Error);
         }
         finally
         {
@@ -210,18 +224,22 @@ public sealed class StatsPage : PageBase
     {
         if (_busy) return;
         _busy = true;
+        _nextTryUtc = DateTime.UtcNow.AddMinutes(RetryMinutes);
         _refresh.Enabled = false;
         _intro.Load.Enabled = false;
+        var before = _full?.ToUnix ?? 0;
         try
         {
             var report = await Task.Run(() => StatsService.RunAsync(_settings, StatsRules.Load(), Progress, _cancel.Token));
             LauncherLog.Line(_settings, $"Статистика обновлена: матчей {report.Matches}, с подробностями {report.Detailed}, советов {report.Advice.Count}.");
-            if (!IsDisposed) Load(report);
+            if (IsDisposed) return;
+            Load(report);
+            if (report.Note.Length == 0 && report.ToUnix == before) Subtitle(L.T($"Новых матчей на deadlock-api.com нет, последний — {Day(before):dd.MM HH:mm}. Почему — подсказка на кнопке «Обновить».", $"No new matches on deadlock-api.com, the latest is {Day(before):dd.MM HH:mm}. The Refresh button hint explains why."), Theme.Note);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_cancel.IsCancellationRequested)
         {
         }
-        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or JsonException or IOException or RateLimitException or UnauthorizedAccessException)
+        catch (Exception e)
         {
             LauncherLog.Line(_settings, "Статистика не загружена: " + e.Message);
             if (!IsDisposed) Subtitle(L.T("Не загружено: ", "Not loaded: ") + e.Message, Theme.Error);

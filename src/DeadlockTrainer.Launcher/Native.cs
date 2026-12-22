@@ -41,6 +41,14 @@ static class Native
     [DllImport("user32.dll")]
     static extern short GetAsyncKeyState(int key);
 
+    [DllImport("user32.dll")]
+    static extern bool AllowSetForegroundWindow(int process);
+
+    public static void AllowForeground()
+    {
+        AllowSetForegroundWindow(-1);
+    }
+
     public static int Frame => GetSystemMetrics(SizeFrame) + GetSystemMetrics(PaddedBorder);
 
     public static bool Zoomed(IntPtr window)

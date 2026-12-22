@@ -22,7 +22,8 @@ public sealed class LaneDrillConfig
     public float SpawnAhead { get; set; } = 300f;
     public float InitialDistance { get; set; } = 800f;
     public float FrontOffset { get; set; } = 220f;
-    public float SideSpread { get; set; } = 160f;
+    public float HalfWidth { get; set; } = 300f;
+    public float WidthJitter { get; set; } = 40f;
     public float PlayerBack { get; set; } = 600f;
     public float BotBack { get; set; } = 700f;
     public float TowerDistance { get; set; } = 1900f;
@@ -32,6 +33,7 @@ public sealed class LaneDrillConfig
     public int[] BotReactionMs { get; set; } = { 900, 550, 300 };
     public float[] BotContestChance { get; set; } = { 0.4f, 0.65f, 0.9f };
     public int[] BotLastHitHealth { get; set; } = { 40, 70, 100 };
+    public float[] BotHeroShare { get; set; } = { 0.5f, 0.6f, 0.7f };
     public float[] BotAimError { get; set; } = { 70f, 40f, 15f };
 }
 
