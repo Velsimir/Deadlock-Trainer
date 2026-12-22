@@ -7,11 +7,17 @@ public class FrameForm : Form
 {
     readonly List<WindowButton> _buttons = new();
 
-    protected FrameForm(bool resizable)
+    static FrameForm()
+    {
+        var screen = SystemInformation.VirtualScreen.Size;
+        BufferedGraphicsManager.Current.MaximumBuffer = new Size(screen.Width + 1, screen.Height + 1);
+    }
+
+    protected FrameForm(bool resizable, Color back)
     {
         Text = "Deadlock Trainer";
         if (Ui.AppIcon != null) Icon = Ui.AppIcon;
-        BackColor = Theme.Back;
+        BackColor = back;
         ForeColor = Theme.Text;
         Font = Ui.Text;
         AutoScaleMode = AutoScaleMode.None;
@@ -39,7 +45,7 @@ public class FrameForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Native.DarkFrame(Handle);
+        Native.PlainFrame(Handle);
     }
 
     protected override void OnLayout(LayoutEventArgs e)
@@ -118,7 +124,7 @@ enum WindowButtonKind
 
 sealed class WindowButton : Painted
 {
-    static readonly Color CloseFill = Color.FromArgb(196, 60, 50);
+    static readonly Color CloseFill = Theme.Accent;
 
     readonly WindowButtonKind _kind;
     readonly Fade _hover;
@@ -161,11 +167,14 @@ sealed class WindowButton : Painted
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = Prepare(e, Theme.Back);
-        var inset = Theme.S(3);
-        var plate = new Rectangle(inset, inset, Width - inset * 2 - 1, Height - inset * 2 - 1);
-        Ui.Card(g, plate, _hover.Mix(Theme.Back, _kind == WindowButtonKind.Close ? CloseFill : Theme.CardHover));
-        using var pen = new Pen(_hover.Mix(_dimmed ? Theme.Border : Theme.Muted, Theme.Text), Math.Max(1f, Theme.S(12) / 10f));
+        var board = Parent?.BackColor == Theme.Back;
+        var g = Prepare(e, board ? Theme.Back : Theme.Card);
+        var close = _kind == WindowButtonKind.Close;
+        using (var plate = new SolidBrush(Color.FromArgb((int)(_hover.Value * (close ? 255 : board ? 70 : 255)), close ? CloseFill : board ? Color.Black : Theme.CardHover)))
+            g.FillRectangle(plate, ClientRectangle);
+        var idle = board ? Theme.Light : Theme.Text;
+        if (_dimmed) idle = Motion.Mix(idle, board ? Theme.Back : Theme.Card, 0.4f);
+        using var pen = new Pen(_hover.Mix(idle, close ? Theme.OnAccent : board ? Color.White : Theme.Text), Math.Max(1f, Theme.S(12) / 10f));
         var half = Theme.S(5);
         var x = Width / 2f;
         var y = Height / 2f;
@@ -180,8 +189,7 @@ sealed class WindowButton : Painted
                 break;
             default:
                 var shift = _restore ? Theme.S(2) : 0;
-                using (var path = Ui.Round(new Rectangle((int)x - half - (_restore ? 1 : 0), (int)y - half + shift, half * 2 - shift, half * 2 - shift), Theme.S(1)))
-                    g.DrawPath(pen, path);
+                g.DrawRectangle(pen, (int)x - half - (_restore ? 1 : 0), (int)y - half + shift, half * 2 - shift, half * 2 - shift);
                 if (_restore) g.DrawLines(pen, [new PointF(x - half + shift, y - half - 1), new PointF(x + half, y - half - 1), new PointF(x + half, y + half - shift - 1)]);
                 break;
         }
@@ -192,7 +200,7 @@ sealed class Dialog : FrameForm
 {
     int _answer = -1;
 
-    Dialog(string title, string text, bool danger, string[] buttons) : base(false)
+    Dialog(string title, string text, bool danger, string[] buttons) : base(false, Theme.Card)
     {
         DragHeight = Theme.S(64);
         ShowInTaskbar = false;
@@ -216,8 +224,8 @@ sealed class Dialog : FrameForm
         {
             var index = i;
             var button = i > 0 ? Ui.Flat(buttons[i], Theme.Card, Theme.CardHover, Theme.Text)
-                : danger ? Ui.Flat(buttons[i], Theme.Danger, Theme.DangerHover, Theme.Text, Ui.Strong)
-                : Ui.Flat(buttons[i], Theme.Accent, Theme.AccentHover, Theme.Text, Ui.Strong);
+                : danger ? Ui.Flat(buttons[i], Theme.Danger, Theme.DangerHover, Theme.OnAccent)
+                : Ui.Flat(buttons[i], Theme.Accent, Theme.AccentHover, Theme.OnAccent);
             button.Size = new Size(Math.Max(Theme.S(96), button.FitWidth), Theme.S(34));
             right -= button.Width;
             button.Location = new Point(right, top);
@@ -266,7 +274,7 @@ sealed class Caption : Label
     }
 }
 
-sealed class SidePanel : Panel
+sealed class SidePanel : Painted
 {
     readonly int _drag;
 
@@ -274,7 +282,28 @@ sealed class SidePanel : Panel
     {
         _drag = drag;
         BackColor = Theme.Side;
-        DoubleBuffered = true;
+    }
+
+    public static int Overlap => Theme.S(8);
+
+    public static void Edge(Graphics g, Control control)
+    {
+        var x = control.Width - Overlap;
+        var state = g.Save();
+        g.SetClip(new Rectangle(x, 0, Overlap, control.Height), CombineMode.Intersect);
+        Backdrop.Paint(g, control, Theme.Back);
+        for (var i = 0; i < Overlap; i++)
+        {
+            var fade = 1f - i / (float)Overlap;
+            using var brush = new SolidBrush(Color.FromArgb((int)(90 * fade * fade), 0, 0, 0));
+            g.FillRectangle(brush, x + i, 0, 1, control.Height);
+        }
+        g.Restore(state);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Edge(Prepare(e, Theme.Side), this);
     }
 
     protected override void WndProc(ref Message m)
@@ -283,49 +312,113 @@ sealed class SidePanel : Panel
     }
 }
 
-public abstract class PageBase : Control
+public abstract class PageBase : Painted
 {
-    readonly Caption _title = new() { Font = Ui.Title };
-    readonly Caption _subtitle = new() { Font = Ui.Text, ForeColor = Theme.Muted, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+    const float PhotoAngle = 5f;
+    static readonly SizeF PhotoSize = new(106, 120);
 
-    protected PageBase(string title)
+    readonly string _title;
+    readonly Piece _photo;
+    string _subtitle = "";
+    Chip[] _marks = [];
+    Color _subtitleColor = Theme.Muted;
+
+    protected PageBase(string title, string photo)
     {
+        _title = title;
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
-        DoubleBuffered = true;
-        _title.Text = title;
-        _title.Location = new Point(Pad - Theme.S(4), Theme.S(12));
-        Controls.Add(_title);
-        Controls.Add(_subtitle);
+        _photo = Piece.Make(PhotoSize, PhotoAngle, Theme.Factor, Theme.Clip, g => Piece.Polaroid(g, PhotoSize, Art.Get(photo), ""));
     }
 
     protected static int Pad => Theme.S(24);
 
-    protected static int Top1 => Theme.S(62);
+    protected static int Top1 => Theme.S(108);
 
     protected int Inner => Width - Pad * 2;
 
+    Rectangle Header => new(Pad, Theme.S(16), Width - Pad - FrameForm.ButtonsWidth - Theme.S(152), Theme.S(76));
+
     protected void Subtitle(string text, Color? color = null)
     {
-        _subtitle.ForeColor = color ?? Theme.Muted;
-        _subtitle.Text = text;
+        _subtitleColor = color ?? Theme.Muted;
+        _subtitle = text;
+        Invalidate(Header);
+    }
+
+    protected void Marks(params Chip[] marks)
+    {
+        _marks = marks;
+        Invalidate(Header);
     }
 
     protected abstract void Place();
+
+    protected override void OnControlAdded(ControlEventArgs e)
+    {
+        base.OnControlAdded(e);
+        if (e.Control is not { } control || Papers(control) == null) return;
+        control.VisibleChanged += (_, _) => Invalidate();
+        control.LocationChanged += (_, _) => Invalidate();
+        control.SizeChanged += (_, _) => Invalidate();
+    }
+
+    protected override void OnControlRemoved(ControlEventArgs e)
+    {
+        base.OnControlRemoved(e);
+        Invalidate();
+    }
 
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
         if (Width == 0 || Height == 0) return;
-        var left = _title.Left + _title.PreferredWidth + Theme.S(8);
-        _subtitle.SetBounds(left, Theme.S(20), Width - left - FrameForm.ButtonsWidth - Theme.S(8), Theme.S(28));
         SuspendLayout();
         Place();
         ResumeLayout(false);
     }
 
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, Theme.Back);
+        foreach (Control control in Controls)
+        {
+            if (!control.Visible || Papers(control) is not { } papers) continue;
+            foreach (var paper in papers) Sheet.Shadow(g, new Rectangle(control.Left + paper.X, control.Top + paper.Y, paper.Width, paper.Height));
+        }
+
+        var header = Header;
+        Sheet.Draw(g, header);
+        var left = header.X + Theme.S(18);
+        var width = header.Width - Theme.S(30);
+        TextRenderer.DrawText(g, _title, Ui.Title, new Rectangle(left, header.Y + Theme.S(11), width, Theme.S(34)), Theme.Text, Ui.Plain);
+        TextRenderer.DrawText(g, _subtitle, Ui.Small, new Rectangle(left + Theme.S(1), header.Y + Theme.S(48), width, Theme.S(20)), _subtitleColor, Ui.Plain);
+        if (_marks.Length > 0)
+        {
+            var shift = _subtitle.Length == 0 ? 0 : TextRenderer.MeasureText(g, _subtitle, Ui.Small, Size.Empty, Ui.Raw).Width + Theme.S(12);
+            Plates.Flow(g, _marks, left + Theme.S(1) + shift, header.Y + Theme.S(46), width - shift);
+        }
+        _photo.Draw(g, new PointF(Width - FrameForm.ButtonsWidth - Theme.S(76), Theme.S(42)), Theme.Factor);
+    }
+
     protected override void WndProc(ref Message m)
     {
-        if (!Native.PassToWindow(ref m, this, Theme.BarHeight)) base.WndProc(ref m);
+        if (!Native.PassToWindow(ref m, this, Header.Bottom)) base.WndProc(ref m);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _photo.Dispose();
+        base.Dispose(disposing);
+    }
+
+    static IEnumerable<Rectangle>? Papers(Control control)
+    {
+        return control switch
+        {
+            ISheets sheets => sheets.Sheets,
+            ScrollSheet => [new Rectangle(0, 0, control.Width, control.Height)],
+            _ => null,
+        };
     }
 }

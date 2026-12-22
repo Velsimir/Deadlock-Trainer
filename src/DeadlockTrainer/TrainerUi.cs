@@ -82,8 +82,28 @@ public sealed class TrainerUi
     const string FadeNode = "trainer_fade_root";
     const string LocationTextKey = "setup_loc_text";
     const string MoveTextKey = "setup_move_text";
-    const string SelectedBorder = "2px solid #5fe884";
-    const string IdleBorder = "2px solid #27313b";
+    const string TypeFont = "Courier New";
+    const string Paper = "#efe4c8";
+    const string Clip = "#f8f1de";
+    const string ClipHover = "#decda0";
+    const string ClipPress = "#cebb8a";
+    const string Ink = "#2b2318";
+    const string Faded = "#6b5a3e";
+    const string Line = "#9c8a64";
+    const string Red = "#a5301f";
+    const string RedHover = "#8a2618";
+    const string RedPress = "#6f1d12";
+    const string OnRed = "#fbf0d8";
+    const string Green = "#376f43";
+    const string Amber = "#8f5b00";
+    const string Blue = "#2f546b";
+    const string Plate = "#2c2218";
+    const string OnPlate = "#ecdcb6";
+    const string PlateGood = "#7fd18a";
+    const string PlateMuted = "#b9a67f";
+    const string PlateBad = "#e58a7f";
+    const string SelectedBorder = "3px solid " + Red;
+    const string IdleBorder = "3px solid " + ClipPress;
 
     static (string Key, string Tab, string Title, string Text)[] Trainings =>
     [
@@ -106,7 +126,7 @@ public sealed class TrainerUi
         ("probe", L.T("Запись событий вкл/выкл", "Event log on/off")),
     ];
 
-    static readonly string[] GradeColors = { "#7fd18a", "#f2d58a", "#e58a7f" };
+    static readonly string[] GradeColors = { Green, Amber, Red };
 
     sealed class HudState
     {
@@ -374,17 +394,17 @@ public sealed class TrainerUi
     {
         return UI.Vertical(id)
             .WithStyle("padding", "18px")
-            .WithStyle("background-color", "#101418ee")
-            .WithStyle("border", "1px solid #3a4652")
-            .WithStyle("border-radius", "8px");
+            .WithStyle("background-color", Paper)
+            .WithStyle("border", "1px solid " + Line);
     }
 
     static UILabel Title(string id, string text)
     {
         return UI.Label(id, text)
-            .WithStyle("font-size", "24px")
+            .WithStyle("font-family", TypeFont)
+            .WithStyle("font-size", "28px")
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#f2d58a")
+            .WithStyle("color", Ink)
             .WithStyle("margin-bottom", "12px");
     }
 
@@ -392,8 +412,9 @@ public sealed class TrainerUi
     {
         return UI.Label(id, text)
             .WithStyle("font-size", "18px")
+            .WithStyle("font-family", TypeFont)
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#9fb3c4")
+            .WithStyle("color", Faded)
             .WithStyle("margin-top", "10px")
             .WithStyle("margin-bottom", "6px");
     }
@@ -404,7 +425,7 @@ public sealed class TrainerUi
             .WithStyle("width", "100%")
             .WithStyle("margin-top", "4px")
             .WithStyle("font-size", "16px")
-            .WithStyle("color", "#cfd8e0");
+            .WithStyle("color", Ink);
     }
 
     static UILabel StatusLabel()
@@ -413,7 +434,7 @@ public sealed class TrainerUi
             .WithStyle("width", "100%")
             .WithStyle("margin-top", "6px")
             .WithStyle("font-size", "16px")
-            .WithStyle("color", "#9fd3a8");
+            .WithStyle("color", Green);
     }
 
     static UIButton PlainButton(string id, string text, string command, bool primary = false, string width = "100%")
@@ -422,11 +443,13 @@ public sealed class TrainerUi
             .WithStyle("width", width)
             .WithStyle("height", primary ? "48px" : "36px")
             .WithStyle("margin-bottom", "6px")
-            .WithStyle("background-color", primary ? "#2f7d4f" : "#27313b")
-            .WithStyle("border-radius", "5px")
-            .WithHoverStyle("background-color", primary ? "#3c9c64" : "#36434f")
-            .WithPressStyle("background-color", "#1b232b")
-            .WithTextStyle("color", "#ffffff")
+            .WithStyle("background-color", primary ? Red : Clip)
+            .WithStyle("border", "1px solid " + (primary ? Red : Ink))
+            .WithHoverStyle("background-color", primary ? RedHover : ClipHover)
+            .WithPressStyle("background-color", primary ? RedPress : ClipPress)
+            .WithTextStyle("color", primary ? OnRed : Ink)
+            .WithTextStyle("font-family", TypeFont)
+            .WithTextStyle("font-weight", "bold")
             .WithTextStyle("font-size", primary ? "20px" : "17px")
             .WithTextStyle("horizontal-align", "center")
             .WithTextStyle("vertical-align", "center");
@@ -438,13 +461,12 @@ public sealed class TrainerUi
             .WithStyle("width", width)
             .WithStyle("height", "46px")
             .WithStyle("margin-right", last ? "0px" : "8px")
-            .WithStyle("background-color", "#27313b")
+            .WithStyle("background-color", Clip)
             .WithStyle("border", selected ? SelectedBorder : IdleBorder)
-            .WithStyle("border-radius", "5px")
-            .WithHoverStyle("background-color", "#36434f")
-            .WithPressStyle("background-color", "#1b232b")
+            .WithHoverStyle("background-color", ClipHover)
+            .WithPressStyle("background-color", ClipPress)
             .WithTextStyle("color", color)
-            .WithTextStyle("font-size", "18px")
+            .WithTextStyle("font-size", "17px")
             .WithTextStyle("font-weight", "bold")
             .WithTextStyle("horizontal-align", "center")
             .WithTextStyle("vertical-align", "center");
@@ -472,19 +494,20 @@ public sealed class TrainerUi
                 .WithStyle("width", "100%")
                 .WithStyle("margin-bottom", "8px")
                 .WithStyle("padding", "10px 14px")
-                .WithStyle("background-color", "#27313b")
-                .WithStyle("border-radius", "6px")
-                .WithHoverStyle("background-color", "#36434f")
-                .WithPressStyle("background-color", "#1b232b");
+                .WithStyle("background-color", Clip)
+                .WithStyle("border", "1px solid " + Line)
+                .WithHoverStyle("background-color", ClipHover)
+                .WithPressStyle("background-color", ClipPress);
             card.Add(
                 UI.Label("trainer_kind_title_" + key, title)
+                    .WithStyle("font-family", TypeFont)
                     .WithStyle("font-size", "21px")
                     .WithStyle("font-weight", "bold")
-                    .WithStyle("color", "#ffffff"),
+                    .WithStyle("color", Ink),
                 UI.Label("trainer_kind_text_" + key, text)
                     .WithStyle("margin-top", "2px")
                     .WithStyle("font-size", "16px")
-                    .WithStyle("color", "#9fb3c4"));
+                    .WithStyle("color", Faded));
             root.Add(card);
         }
 
@@ -493,7 +516,7 @@ public sealed class TrainerUi
         root.Add(PlainButton("trainer_btn_tools", L.T("Инструменты", "Tools"), "tools"));
         root.Add(PlainButton("trainer_btn_close", L.T("Закрыть меню", "Close the menu"), "close"));
         if (context.MenuKey.Length > 0)
-            root.Add(Hint("trainer_menu_key", L.T($"{context.MenuKey} — открыть или закрыть это меню, пока работает лаунчер", $"{context.MenuKey} opens and closes this menu while the launcher is running")).WithStyle("color", "#9fb3c4"));
+            root.Add(Hint("trainer_menu_key", L.T($"{context.MenuKey} — открыть или закрыть это меню, пока работает лаунчер", $"{context.MenuKey} opens and closes this menu while the launcher is running")).WithStyle("color", Faded));
         root.Add(StatusLabel());
         return root;
     }
@@ -501,7 +524,7 @@ public sealed class TrainerUi
     static UINode ToolsLayout()
     {
         var root = SideWindow("460px");
-        root.Add(Title("trainer_tools_title", L.T("ИНСТРУМЕНТЫ", "TOOLS")));
+        root.Add(Title("trainer_tools_title", L.T("Инструменты", "Tools")));
         foreach (var (command, text) in ToolButtons) root.Add(PlainButton("trainer_btn_" + command, text, command));
         root.Add(PlainButton("trainer_btn_back", L.T("Главное меню", "Main menu"), "home").WithStyle("margin-top", "10px"));
         root.Add(StatusLabel());
@@ -510,18 +533,19 @@ public sealed class TrainerUi
 
     static void AddHead(UIContainer root, string kind)
     {
-        root.Add(Title("trainer_head_title", Trainings.First(t => t.Key == kind).Title.ToUpperInvariant()));
+        root.Add(Title("trainer_head_title", Trainings.First(t => t.Key == kind).Title));
         var row = UI.Horizontal("trainer_tabs").WithStyle("margin-bottom", "4px");
         for (var i = 0; i < Trainings.Length; i++)
         {
             var training = Trainings[i];
             var current = training.Key == kind;
-            var tab = OptionButton("trainer_tab_" + training.Key, training.Tab, current ? "#101418" : "#cfd8e0", "kind:" + training.Key, false, "150px", i == Trainings.Length - 1)
+            var tab = OptionButton("trainer_tab_" + training.Key, training.Tab, current ? OnRed : Ink, "kind:" + training.Key, false, "150px", i == Trainings.Length - 1)
                 .WithStyle("height", "38px");
             if (current)
-                tab.WithStyle("background-color", "#f2d58a")
-                    .WithStyle("border", "2px solid #f2d58a")
-                    .WithHoverStyle("background-color", "#f2d58a");
+                tab.WithStyle("background-color", Red)
+                    .WithStyle("border", SelectedBorder)
+                    .WithHoverStyle("background-color", Red)
+                    .WithPressStyle("background-color", Red);
             row.Add(tab);
         }
         root.Add(row);
@@ -531,10 +555,10 @@ public sealed class TrainerUi
     {
         return key switch
         {
-            "green" => "#7fd18a",
-            "yellow" => "#f2d58a",
-            "blue" => "#7fb4e5",
-            _ => "#ffffff",
+            "green" => Green,
+            "yellow" => Amber,
+            "blue" => Blue,
+            _ => Ink,
         };
     }
 
@@ -565,23 +589,23 @@ public sealed class TrainerUi
                 .WithStyle("width", "202px")
                 .WithStyle("margin-right", i == AimCatalog.Targets.Length - 1 ? "0px" : "8px")
                 .WithStyle("padding", "8px")
-                .WithStyle("background-color", "#27313b")
+                .WithStyle("background-color", Clip)
                 .WithStyle("border", target.Key == choice.Hero ? SelectedBorder : IdleBorder)
-                .WithStyle("border-radius", "6px")
-                .WithHoverStyle("background-color", "#36434f")
-                .WithPressStyle("background-color", "#1b232b");
+                .WithHoverStyle("background-color", ClipHover)
+                .WithPressStyle("background-color", ClipPress);
 
             card.Add(
                 UI.Image("trainer_setup_hero_img_" + target.Key, target.Image)
                     .WithStyle("horizontal-align", "center")
                     .WithStyle("width", "150px")
-                    .WithStyle("height", "202px"),
+                    .WithStyle("height", "202px")
+                    .WithStyle("background-color", Plate),
                 UI.Label("trainer_setup_hero_name_" + target.Key, L.Stored(target.Name))
                     .WithStyle("horizontal-align", "center")
                     .WithStyle("margin-top", "6px")
                     .WithStyle("font-size", "20px")
                     .WithStyle("font-weight", "bold")
-                    .WithStyle("color", "#ffffff"),
+                    .WithStyle("color", Ink),
                 UI.Label("trainer_setup_hero_grade_" + target.Key, $"{L.Stored(target.Grade)} · {L.Stored(target.Size)}")
                     .WithStyle("horizontal-align", "center")
                     .WithStyle("font-size", "15px")
@@ -622,7 +646,7 @@ public sealed class TrainerUi
             for (var i = 0; i < count; i++)
             {
                 var choice = option.Choices[i];
-                row.Add(OptionButton($"trainer_opt_{option.Key}_{choice.Key}", L.Stored(choice.Name), "#ffffff", $"opt:{option.Key}:{choice.Key}", choice.Key == setup[option.Key], width + "px", i == count - 1));
+                row.Add(OptionButton($"trainer_opt_{option.Key}_{choice.Key}", L.Stored(choice.Name), Ink, $"opt:{option.Key}:{choice.Key}", choice.Key == setup[option.Key], width + "px", i == count - 1));
             }
             root.Add(row);
             root.Add(Hint("trainer_opt_hint_" + option.Key, L.Stored(setup.Choice(option.Key).Description)));
@@ -642,21 +666,22 @@ public sealed class TrainerUi
             .WithStyle("padding", "26px")
             .WithStyle("width", "700px");
 
-        root.Add(Title("trainer_res_title", L.T("ИТОГИ ТРЕНИРОВКИ", "TRAINING RESULTS")).WithStyle("font-size", "30px").WithStyle("margin-bottom", "4px"));
+        root.Add(Title("trainer_res_title", L.T("Итоги тренировки", "Training results")).WithStyle("font-size", "30px").WithStyle("margin-bottom", "4px"));
         root.Add(UI.Label("trainer_res_setup", view.Setup)
             .WithStyle("font-size", "20px")
-            .WithStyle("color", "#ffffff"));
+            .WithStyle("color", Ink));
         root.Add(UI.Label("trainer_res_status", view.Status)
             .WithStyle("font-size", "17px")
             .WithStyle("margin-bottom", "10px")
-            .WithStyle("color", view.Complete ? "#9fd3a8" : "#e5b97f"));
+            .WithStyle("color", view.Complete ? Green : Amber));
         if (view.Record)
         {
-            root.Add(UI.Label("trainer_res_record", L.T("НОВЫЙ РЕКОРД", "NEW RECORD"))
+            root.Add(UI.Label("trainer_res_record", L.T("Новый рекорд", "New record"))
                 .WithStyle("font-size", "24px")
+                .WithStyle("font-family", TypeFont)
                 .WithStyle("font-weight", "bold")
                 .WithStyle("margin-bottom", "8px")
-                .WithStyle("color", "#f2d58a"));
+                .WithStyle("color", Red));
         }
 
         root.Add(ResultRow("head", "", L.T("Сейчас", "Now"), L.T("Лучший", "Best"), true));
@@ -681,26 +706,25 @@ public sealed class TrainerUi
             .WithStyle("width", "100%")
             .WithStyle("padding", "6px 10px")
             .WithStyle("margin-bottom", "3px")
-            .WithStyle("background-color", header ? "#00000000" : "#1b232bcc")
-            .WithStyle("border-radius", "4px");
+            .WithStyle("background-color", header ? "#00000000" : Clip);
 
         row.Add(
             UI.Label("trainer_res_label_" + id, label)
                 .WithStyle("width", "290px")
                 .WithStyle("vertical-align", "center")
                 .WithStyle("font-size", "20px")
-                .WithStyle("color", "#cfd8e0"),
+                .WithStyle("color", Ink),
             UI.Label("trainer_res_now_" + id, now)
                 .WithStyle("width", "180px")
                 .WithStyle("vertical-align", "center")
                 .WithStyle("font-size", header ? "17px" : "26px")
                 .WithStyle("font-weight", header ? "normal" : "bold")
-                .WithStyle("color", header ? "#9fb3c4" : "#ffffff"),
+                .WithStyle("color", header ? Faded : Ink),
             UI.Label("trainer_res_best_" + id, best)
                 .WithStyle("width", "150px")
                 .WithStyle("vertical-align", "center")
                 .WithStyle("font-size", header ? "17px" : "22px")
-                .WithStyle("color", header ? "#9fb3c4" : "#f2d58a"));
+                .WithStyle("color", Faded));
         return row;
     }
 
@@ -724,7 +748,7 @@ public sealed class TrainerUi
             .WithStyle("horizontal-align", "center")
             .WithStyle("font-size", "40px")
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#ff8f7a")
+            .WithStyle("color", PlateBad)
             .WithStyle("text-shadow", "0px 0px 8px 3.0 #000000"));
         return root;
     }
@@ -737,24 +761,23 @@ public sealed class TrainerUi
             .WithStyle("margin-right", "48px")
             .WithStyle("margin-top", "220px")
             .WithStyle("padding", "12px")
-            .WithStyle("background-color", "#101418cc")
-            .WithStyle("border-radius", "6px");
+            .WithStyle("background-color", Plate + "e6");
 
         box.Add(UI.Label("timer", "")
             .WithStyle("font-size", "32px")
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#ffffff"));
+            .WithStyle("color", OnPlate));
         box.Add(UI.Label("zone_in", "")
             .WithStyle("font-size", "22px")
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#5fe884"));
+            .WithStyle("color", PlateGood));
         box.Add(UI.Label("zone_out", "")
             .WithStyle("font-size", "22px")
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#b0b6bc"));
+            .WithStyle("color", PlateMuted));
         box.Add(UI.Label("stats", "")
             .WithStyle("font-size", "20px")
-            .WithStyle("color", "#cfd8e0"));
+            .WithStyle("color", OnPlate));
         return box;
     }
 
@@ -769,7 +792,7 @@ public sealed class TrainerUi
             .WithStyle("horizontal-align", "center")
             .WithStyle("font-size", "110px")
             .WithStyle("font-weight", "bold")
-            .WithStyle("color", "#f2d58a")
+            .WithStyle("color", OnPlate)
             .WithStyle("text-shadow", "0px 0px 8px 3.0 #000000"));
         return root;
     }

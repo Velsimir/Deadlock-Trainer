@@ -11,12 +11,12 @@ public abstract class Painted : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
     }
 
-    protected static Graphics Prepare(PaintEventArgs e, Color back)
+    protected Graphics Prepare(PaintEventArgs e, Color back)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(back);
+        Backdrop.Paint(g, this, back);
         return g;
     }
 }
@@ -99,16 +99,21 @@ public sealed class FlatButton : Painted
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prepare(e, BackColor);
-        var fill = Motion.Mix(_hover.Mix(_fill, _hoverFill), _fill, _press.Value);
-        if (!Enabled) fill = Motion.Mix(BackColor, _fill, 0.45f);
+        var fill = _hover.Mix(_fill, _hoverFill);
+        if (_press.Value > 0f) fill = Motion.Mix(fill, Color.Black, 0.12f * _press.Value);
+        if (!Enabled) fill = Theme.Card;
         var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
         Ui.Card(g, bounds, fill);
-        if (Focused && ShowFocusCues)
+        if (!Enabled)
         {
-            using var pen = new Pen(Theme.Gold);
-            using var path = Ui.Round(bounds, Theme.Radius);
-            g.DrawPath(pen, path);
+            using var dashed = new Pen(Theme.Border) { DashPattern = [4f, 3f] };
+            g.DrawRectangle(dashed, bounds);
         }
+        else if (_fill == Theme.Card && (BackColor == Theme.Card || BackColor == Theme.Clip))
+        {
+            Ui.Outline(g, bounds, Theme.Text);
+        }
+        if (Focused && ShowFocusCues) Ui.Outline(g, Rectangle.Inflate(bounds, -Theme.S(3), -Theme.S(3)), ForeColor);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), Enabled ? ForeColor : Theme.Muted, Ui.Plain | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
@@ -150,16 +155,16 @@ public sealed class TextLink : Painted
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prepare(e, BackColor);
-        var color = _hover.Mix(_color, _color == Theme.Muted ? Theme.Text : Theme.Mid);
+        var color = _hover.Mix(_color, Color.White);
         TextRenderer.DrawText(g, Text, Font, Point.Empty, color, Ui.Raw);
-        using var pen = new Pen(_hover.Mix(BackColor, color));
+        using var pen = new Pen(Color.FromArgb((int)(90 + 165 * _hover.Value), color));
         g.DrawLine(pen, 0, Height - Theme.S(3), Width - Theme.S(2), Height - Theme.S(3));
     }
 }
 
 public sealed class TextField : Painted
 {
-    readonly TextBox _box = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Text, Font = Ui.Text };
+    readonly TextBox _box = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Clip, ForeColor = Theme.Text, Font = Ui.Text };
     readonly Fade _hover;
     readonly Fade _focus;
 
@@ -213,13 +218,9 @@ public sealed class TextField : Painted
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prepare(e, BackColor);
-        var fill = _hover.Mix(Theme.Card, Motion.Mix(Theme.Card, Theme.CardHover, 0.5f));
-        if (_box.BackColor != fill) _box.BackColor = fill;
         var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
-        Ui.Card(g, bounds, fill);
-        using var pen = new Pen(_focus.Mix(_hover.Mix(fill, Theme.Border), Theme.Gold));
-        using var path = Ui.Round(bounds, Theme.Radius);
-        g.DrawPath(pen, path);
+        Ui.Card(g, bounds, Theme.Clip);
+        Ui.Outline(g, bounds, _focus.Mix(_hover.Mix(Theme.Border, Theme.Text), Theme.Accent));
     }
 }
 
@@ -290,7 +291,9 @@ public sealed class Picker : Painted
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prepare(e, BackColor);
-        Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), _hover.Mix(Theme.Card, Theme.CardHover));
+        var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+        Ui.Card(g, bounds, _hover.Mix(Theme.Card, Theme.CardHover));
+        if (BackColor == Theme.Card || BackColor == Theme.Clip) Ui.Outline(g, bounds, Theme.Text);
         var current = _options.FirstOrDefault(o => o.Value == _value).Text ?? "";
         var arrow = Theme.S(22);
         var caption = TextRenderer.MeasureText(g, _caption, Ui.Small, Size.Empty, Ui.Raw).Width;
@@ -316,7 +319,7 @@ public sealed class DropList : ToolStripDropDown
         };
         AutoSize = false;
         Padding = Padding.Empty;
-        BackColor = Theme.Card;
+        BackColor = Theme.Clip;
         DropShadowEnabled = true;
         Renderer = new ToolStripProfessionalRenderer(new Colors());
         Items.Add(new ToolStripControlHost(rows) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty, Size = rows.Size });
@@ -335,7 +338,7 @@ public sealed class DropList : ToolStripDropDown
     sealed class Colors : ProfessionalColorTable
     {
         public override Color MenuBorder => Theme.Border;
-        public override Color ToolStripDropDownBackground => Theme.Card;
+        public override Color ToolStripDropDownBackground => Theme.Clip;
     }
 }
 
@@ -355,7 +358,7 @@ sealed class DropRows : Painted
     {
         _options = options;
         _value = value;
-        BackColor = Theme.Card;
+        BackColor = Theme.Clip;
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.Selectable, true);
         var text = options.Count == 0 ? 0 : options.Max(o => TextRenderer.MeasureText(o.Text, Ui.Text, Size.Empty, Ui.Raw).Width);
@@ -403,12 +406,12 @@ sealed class DropRows : Painted
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = Prepare(e, Theme.Card);
+        var g = Prepare(e, Theme.Clip);
         for (var i = _first; i < _options.Count && i < _first + Shown; i++)
         {
             var bounds = RowBounds(i);
-            Ui.Card(g, new Rectangle(bounds.X, bounds.Y + 1, bounds.Width, bounds.Height - 2), Motion.Mix(Theme.Card, Theme.CardHover, _rows[i]));
-            TextRenderer.DrawText(g, _options[i].Text, Ui.Text, new Rectangle(bounds.X + Theme.S(10), bounds.Y, bounds.Width - Theme.S(16), bounds.Height), _options[i].Value == _value ? Theme.Gold : Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
+            Ui.Card(g, new Rectangle(bounds.X, bounds.Y + 1, bounds.Width, bounds.Height - 2), Motion.Mix(Theme.Clip, Theme.CardHover, _rows[i]));
+            TextRenderer.DrawText(g, _options[i].Text, Ui.Text, new Rectangle(bounds.X + Theme.S(10), bounds.Y, bounds.Width - Theme.S(16), bounds.Height), _options[i].Value == _value ? Theme.Accent : Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
         }
     }
 }
@@ -454,23 +457,22 @@ public sealed class Toggle : Painted
     {
         var g = Prepare(e, BackColor);
         var track = new Rectangle(0, (Height - Theme.S(18)) / 2, Theme.S(36), Theme.S(18));
-        var fill = _switch.Mix(_hover.Mix(Theme.Card, Theme.Border), _hover.Mix(Theme.Accent, Theme.AccentHover));
-        using (var path = Ui.Round(track, track.Height / 2))
-        using (var brush = new SolidBrush(fill))
-            g.FillPath(brush, path);
+        var fill = _switch.Mix(_hover.Mix(Theme.Track, Theme.CardPress), _hover.Mix(Theme.Accent, Theme.AccentHover));
+        using (var brush = new SolidBrush(fill)) g.FillRectangle(brush, track);
+        Ui.Outline(g, new Rectangle(track.X, track.Y, track.Width - 1, track.Height - 1), _switch.Mix(Theme.Text, fill));
         var knob = Theme.S(12);
         var from = track.X + Theme.S(3);
         var to = track.Right - knob - Theme.S(3);
-        using (var brush = new SolidBrush(_switch.Mix(Theme.Muted, Theme.Text)))
-            g.FillEllipse(brush, from + (to - from) * _switch.Value, track.Y + (track.Height - knob) / 2f, knob, knob);
-        TextRenderer.DrawText(g, Text, Ui.Text, new Rectangle(track.Right + Theme.S(12), 0, Width - track.Right - Theme.S(12), Height), _hover.Mix(Motion.Mix(Theme.Muted, Theme.Text, 0.75f), Theme.Text), Ui.Plain | TextFormatFlags.VerticalCenter);
+        using (var brush = new SolidBrush(_switch.Mix(Theme.Text, Theme.OnAccent)))
+            g.FillRectangle(brush, (int)(from + (to - from) * _switch.Value), track.Y + (track.Height - knob) / 2, knob, knob);
+        TextRenderer.DrawText(g, Text, Ui.Text, new Rectangle(track.Right + Theme.S(12), 0, Width - track.Right - Theme.S(12), Height), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
     }
 }
 
 public sealed class NavButton : Painted
 {
-    static readonly Font NavFont = new("Segoe UI", 12f);
-    static readonly Font BadgeFont = new("Segoe UI Semibold", 8.5f);
+    static readonly Font NavFont = Fonts.Mono(11.5f);
+    static readonly Font BadgeFont = Fonts.Mono(8.5f);
 
     readonly Fade _hover;
     readonly Fade _select;
@@ -511,22 +513,44 @@ public sealed class NavButton : Painted
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prepare(e, Theme.Side);
-        Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), _select.Mix(_hover.Mix(Theme.Side, Motion.Mix(Theme.Side, Theme.Card, 0.7f)), Theme.Card));
-        if (_select.Value > 0f)
-        {
-            using var gold = new SolidBrush(_select.Mix(Theme.Side, Theme.Gold));
-            var height = (Height - Theme.S(16)) * _select.Value;
-            using var path = Ui.Round(new Rectangle(0, (int)((Height - height) / 2), Theme.S(4), Math.Max(Theme.S(4), (int)height)), Theme.S(2));
-            g.FillPath(gold, path);
-        }
+        SidePanel.Edge(g, this);
+        var tab = (int)MathF.Round(Width * _select.Value);
+        if (tab > 0) Ui.Fill(g, new Rectangle(0, 0, tab, Height), Theme.Card);
 
-        TextRenderer.DrawText(g, Text, NavFont, new Rectangle(Theme.S(14), 0, Width - Theme.S(50), Height), Motion.Mix(Theme.Muted, Theme.Text, Math.Max(_select.Value, _hover.Value)), Ui.Plain | TextFormatFlags.VerticalCenter);
+        var ink = Motion.Mix(_hover.Mix(Theme.LightMuted, Color.White), Theme.Text, _select.Value);
+        TextRenderer.DrawText(g, Text, NavFont, new Rectangle(Theme.S(22), 0, Width - Theme.S(66), Height), ink, Ui.Plain | TextFormatFlags.VerticalCenter);
         if (_badge <= 0) return;
 
         var size = Theme.S(20);
-        var bounds = new Rectangle(Width - size - Theme.S(12), (Height - size) / 2, size, size);
-        using (var brush = new SolidBrush(Theme.Error))
+        var bounds = new Rectangle(Width - size - Theme.S(28), (Height - size) / 2, size, size);
+        using (var brush = new SolidBrush(Theme.Accent))
             g.FillEllipse(brush, bounds);
-        TextRenderer.DrawText(g, _badge.ToString(), BadgeFont, bounds, Theme.Side, Ui.Raw | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, _badge.ToString(), BadgeFont, bounds, Theme.OnAccent, Ui.Raw | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
+public sealed class BoardLabel : Painted
+{
+    readonly bool _wrap;
+
+    public BoardLabel(Font font, Color color, bool wrap)
+    {
+        _wrap = wrap;
+        Font = font;
+        ForeColor = color;
+        BackColor = Theme.Back;
+        SetStyle(ControlStyles.Selectable, false);
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnTextChanged(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, BackColor);
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor, _wrap ? Ui.Wrap : Ui.Plain | TextFormatFlags.VerticalCenter);
     }
 }

@@ -109,6 +109,8 @@ public sealed class Counters
                 Name = item.Name,
                 Cost = item.Cost,
                 Value = share - before,
+                Share = share,
+                Usual = before,
                 Image = item.Image,
                 Stats = item.Stats,
                 Description = item.Description,

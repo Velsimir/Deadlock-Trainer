@@ -5,32 +5,32 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class StatsPage : PageBase
 {
-    static int TilesHeight => Theme.S(68);
-    static int DeathsHeight => Theme.S(106);
+    static int DeathsHeight => Theme.S(92);
+    static int Raise => Theme.S(6);
+    static int StampRoom => Theme.S(24);
     static int Gap => Theme.S(10);
 
     readonly LauncherSettings _settings;
     readonly FlatButton _refresh;
     readonly TilesView _tiles = new();
-    readonly Label _lanesCaption = new() { UseMnemonic = false, Font = Ui.Caps, ForeColor = Theme.Muted, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+    readonly BoardLabel _lanesCaption = new(Ui.Caps, Theme.Light, false);
     readonly DeathsPanel _deaths;
-    readonly Label _intro = new() { UseMnemonic = false, Font = new Font("Segoe UI", 11f), ForeColor = Theme.Muted };
-    readonly FlatButton _load;
+    readonly IntroSheet _intro;
     readonly List<LaneCard> _lanes = new();
     readonly ToolTip _tips = Ui.Tips();
     readonly CancellationTokenSource _cancel = new();
     readonly Picker _mode = new(L.T("Режим", "Mode"));
     readonly Picker _hero = new(L.T("Герой", "Hero"));
-    readonly Label _none = new() { UseMnemonic = false, Font = new Font("Segoe UI", 11f), ForeColor = Theme.Muted, AutoSize = true };
+    readonly BoardLabel _none = new(Fonts.Large, Theme.Light, false);
     StatsReport? _full;
     StatsData? _data;
     StatsReport? _report;
     bool _busy;
 
-    public StatsPage(LauncherSettings settings) : base(L.T("Статистика", "Statistics"))
+    public StatsPage(LauncherSettings settings) : base(L.T("Дело: статистика", "Case: statistics"), "page-stats")
     {
         _settings = settings;
-        _refresh = Ui.Flat(L.T("Обновить", "Refresh"), Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
+        _refresh = Ui.Flat(L.T("Обновить", "Refresh"), Theme.Card, Theme.CardHover, Theme.Text, Ui.SmallButton);
         _refresh.Width = _refresh.FitWidth;
         _refresh.Click += (_, _) => _ = RefreshAsync();
         _mode.Width = Theme.S(150);
@@ -40,13 +40,11 @@ public sealed class StatsPage : PageBase
         _none.Text = L.T("По этому отбору матчей нет.", "No matches for this filter.");
         _deaths = new DeathsPanel(settings);
         _deaths.DetailsRequested += () => ShowSurvival(null);
-        _intro.Text = L.T(
+        _intro = new IntroSheet(L.T(
             "Здесь будут последние 50 матчей: винрейт, КДА, меткость, итоги по линиям и что тренировать.\n\nДанные берутся с сайта deadlock-api.com по номеру твоего Steam-аккаунта. Лаунчер отправляет туда только этот номер.",
-            "Your last 50 matches will be here: win rate, KDA, accuracy, lane results and what to train.\n\nThe data comes from deadlock-api.com by your Steam account number. The launcher sends nothing else there.");
-        _load = Ui.Flat(L.T("Загрузить статистику", "Load statistics"), Theme.Accent, Theme.AccentHover, Theme.Text, new Font("Segoe UI Semibold", 13f));
-        _load.Size = new Size(Theme.S(280), Theme.S(48));
-        _load.Click += (_, _) => _ = RefreshAsync();
-        Controls.AddRange([_tiles, _lanesCaption, _hero, _mode, _refresh, _none, _deaths, _intro, _load]);
+            "Your last 50 matches will be here: win rate, KDA, accuracy, lane results and what to train.\n\nThe data comes from deadlock-api.com by your Steam account number. The launcher sends nothing else there."), L.T("Загрузить статистику", "Load statistics"));
+        _intro.Load.Click += (_, _) => _ = RefreshAsync();
+        Controls.AddRange([_tiles, _lanesCaption, _hero, _mode, _refresh, _none, _deaths, _intro]);
 
         Load(StatsService.ReadReport(settings.DataDir));
     }
@@ -94,8 +92,8 @@ public sealed class StatsPage : PageBase
 
     protected override void Place()
     {
-        _tiles.SetBounds(Pad, Top1, Inner, TilesHeight);
-        var row = _tiles.Bottom + Theme.S(12);
+        _tiles.Bounds = Blocks.RowBounds(Pad, Top1, Inner);
+        var row = Top1 + Blocks.TileHeight + Theme.S(14);
         var right = Pad + Inner;
         foreach (var control in new Control[] { _refresh, _mode, _hero })
         {
@@ -104,20 +102,20 @@ public sealed class StatsPage : PageBase
             right -= Theme.S(8);
         }
         _lanesCaption.SetBounds(Pad, row, right - Pad, Theme.ControlHeight);
-        _none.Location = new Point(Pad, row + Theme.S(48));
-        _intro.SetBounds(Pad, Theme.S(76), Math.Min(Inner, Theme.S(620)), Theme.S(120));
-        _load.Location = new Point(Pad, _intro.Bottom + Theme.S(12));
+        _none.SetBounds(Pad, row + Theme.S(48), Inner, Theme.S(28));
+        _intro.SetBounds(Pad, Top1, Math.Min(Inner, Theme.S(660)), Theme.S(236));
 
         var top = row + Theme.ControlHeight + Theme.S(10);
         var room = Height - top - Gap - DeathsHeight - Theme.S(18);
-        var needed = _lanes.Count == 0 ? 0 : _lanes.Max(c => c.HeightFor(0));
+        var needed = _lanes.Count == 0 ? 0 : _lanes.Max(c => c.HeightFor(0)) + StampRoom;
         var stretch = _lanes.Count == 0 ? 0 : Math.Clamp((room - needed) / LaneCard.Bars, 0, Theme.S(18));
-        var height = _lanes.Count == 0 ? 0 : _lanes.Max(c => c.HeightFor(stretch));
+        var height = _lanes.Count == 0 ? 0 : _lanes.Max(c => c.HeightFor(stretch)) + StampRoom;
         var width = (Inner - Gap * 2) / 3;
         for (var i = 0; i < _lanes.Count; i++)
         {
             _lanes[i].Stretch = stretch;
-            _lanes[i].SetBounds(Pad + (width + Gap) * i, top, i == 2 ? Inner - (width + Gap) * 2 : width, height);
+            var raise = _lanes[i].Weak ? Raise : 0;
+            _lanes[i].SetBounds(Pad + (width + Gap) * i, top - raise, i == 2 ? Inner - (width + Gap) * 2 : width, height + raise * 2);
         }
         _deaths.SetBounds(Pad, top + (_lanes.Count == 0 ? 0 : height + Gap), Inner, DeathsHeight);
     }
@@ -126,7 +124,7 @@ public sealed class StatsPage : PageBase
     {
         _full = full is { Matches: > 0 } ? full : null;
         _data = StatsData.Load(_settings, _full);
-        if (_full is { InCurrentLanguage: false } && _data != null) _full = _data.Build(new MatchFilter());
+        if (_data != null && _full is { InCurrentLanguage: false } or { Version: not StatsReport.CurrentVersion }) _full = _data.Build(new MatchFilter());
         var all = L.T("все", "all");
         _mode.SetOptions([(all, "0"), (L.T("рейтинг", "ranked"), MatchFilter.Ranked.ToString()), (L.T("обычные", "unranked"), MatchFilter.Normal.ToString())], "0");
         _hero.SetOptions(new[] { (all, "0") }.Concat(_data?.Heroes() ?? []), "0");
@@ -155,7 +153,6 @@ public sealed class StatsPage : PageBase
         _hero.Visible = _data != null;
         _none.Visible = _full != null && !has;
         _intro.Visible = _full == null;
-        _load.Visible = _full == null;
         if (_full == null)
         {
             Subtitle("");
@@ -174,12 +171,13 @@ public sealed class StatsPage : PageBase
         Subtitle($"{shown} · {Day(r.FromUnix):dd.MM} – {Day(r.ToUnix):dd.MM} · {updated}{note}");
         _tiles.Display(r);
         _deaths.Display(r);
-        _lanesCaption.Text = L.T($"ЛИНИИ · К {Ui.Clock(r.SnapshotSeconds)} НЕ ХУЖЕ СОПЕРНИКОВ, % МАТЧЕЙ", $"LANES · LEVEL OR AHEAD BY {Ui.Clock(r.SnapshotSeconds)}, % OF MATCHES");
+        _lanesCaption.Text = L.T($"К {Ui.Clock(r.SnapshotSeconds)} НЕ ХУЖЕ СОПЕРНИКОВ, % МАТЧЕЙ", $"LEVEL OR AHEAD BY {Ui.Clock(r.SnapshotSeconds)}, % OF MATCHES");
 
+        var weak = r.Advice.Select(a => r.Lanes.FirstOrDefault(l => l.Lane == a.Lane)).FirstOrDefault(l => l != null && l.Wins * 2 < l.Matches);
         for (var i = 0; i < r.Lanes.Count && i < 3; i++)
         {
             var lane = r.Lanes[i];
-            _lanes.Add(new LaneCard(lane, r.Advice.Where(a => a.Lane == lane.Lane).ToList(), _tips, Act));
+            _lanes.Add(new LaneCard(lane, r.Advice.Where(a => a.Lane == lane.Lane).ToList(), lane == weak, _tips, Act));
         }
         Controls.AddRange(_lanes.ToArray<Control>());
         if (Width > 0) Place();
@@ -191,7 +189,7 @@ public sealed class StatsPage : PageBase
         _refresh.Enabled = false;
         try
         {
-            Subtitle(L.T("Загружаю названия героев и предметов…", "Loading hero and item names…"), Theme.Gold);
+            Subtitle(L.T("Загружаю названия героев и предметов…", "Loading hero and item names…"), Theme.Note);
             var rules = StatsRules.Load();
             await Task.Run(() => Catalog.LoadAsync(new DeadlockApi(rules.ApiBase), rules, _settings.DataDir, _cancel.Token));
             if (IsDisposed) return;
@@ -213,7 +211,7 @@ public sealed class StatsPage : PageBase
         if (_busy) return;
         _busy = true;
         _refresh.Enabled = false;
-        _load.Enabled = false;
+        _intro.Load.Enabled = false;
         try
         {
             var report = await Task.Run(() => StatsService.RunAsync(_settings, StatsRules.Load(), Progress, _cancel.Token));
@@ -234,7 +232,7 @@ public sealed class StatsPage : PageBase
             if (!IsDisposed)
             {
                 _refresh.Enabled = true;
-                _load.Enabled = true;
+                _intro.Load.Enabled = true;
             }
         }
     }
@@ -244,7 +242,7 @@ public sealed class StatsPage : PageBase
         if (IsDisposed || !IsHandleCreated) return;
         try
         {
-            BeginInvoke(() => Subtitle(text, Theme.Gold));
+            BeginInvoke(() => Subtitle(text, Theme.Note));
         }
         catch (InvalidOperationException)
         {
@@ -274,17 +272,50 @@ public sealed class StatsPage : PageBase
     }
 }
 
-sealed class TilesView : Control
+sealed class IntroSheet : Painted, ISheets
 {
-    static readonly Font ValueFont = new("Segoe UI Semibold", 17f);
+    readonly string _text;
+
+    public IntroSheet(string text, string button)
+    {
+        _text = text;
+        BackColor = Theme.Card;
+        Load = Ui.Flat(button, Theme.Accent, Theme.AccentHover, Theme.OnAccent, Fonts.Mono(13f));
+        Load.Size = new Size(Load.FitWidth + Theme.S(16), Theme.S(48));
+        Controls.Add(Load);
+    }
+
+    public FlatButton Load { get; }
+
+    public IEnumerable<Rectangle> Sheets => [new Rectangle(0, 0, Width, Height)];
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        Load.Location = new Point(Theme.S(24), Height - Load.Height - Theme.S(24));
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prepare(e, Theme.Card);
+        TextRenderer.DrawText(g, _text, Fonts.Large, new Rectangle(Theme.S(24), Theme.S(20), Width - Theme.S(48), Load.Top - Theme.S(20)), Theme.Text, Ui.Wrap);
+    }
+}
+
+sealed class TilesView : Painted, ISheets
+{
+    const int FormShown = 10;
+
+    static readonly int[] Shares = [270, 130, 130, 130, 132];
 
     StatsReport? _report;
 
     public TilesView()
     {
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Back;
     }
+
+    public IEnumerable<Rectangle> Sheets => _report == null ? [] : Blocks.Cells(Width, Height, Shares);
 
     public void Display(StatsReport report)
     {
@@ -294,24 +325,37 @@ sealed class TilesView : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
+        var g = Prepare(e, Theme.Back);
         if (_report is not { } r) return;
 
-        var gap = Theme.S(10);
-        var width = (Width - gap * 4) / 5;
-        Tile(g, 0, width, L.T("Винрейт", "Win rate"), $"{r.All.Percent:0}%", Of(r.All), Rate(r.All));
-        Tile(g, width + gap, width, L.T("Рейтинг", "Ranked"), r.Ranked.Matches == 0 ? "—" : $"{r.Ranked.Percent:0}%", Of(r.Ranked), Rate(r.Ranked));
-        Tile(g, (width + gap) * 2, width, L.T("Обычные", "Unranked"), r.Normal.Matches == 0 ? "—" : $"{r.Normal.Percent:0}%", Of(r.Normal), Rate(r.Normal));
-        Tile(g, (width + gap) * 3, width, L.T("КДА", "KDA"), $"{r.Kda:0.00}", $"{r.Kills:0.0} / {r.Deaths:0.0} / {r.Assists:0.0}", Theme.Gold);
-        Tile(g, (width + gap) * 4, width, L.T("Меткость по героям", "Hero accuracy"), r.HeroAccuracy > 0 ? $"{r.HeroAccuracy:0}%" : "—", L.T($"в голову {r.HeadshotShare:0}%", $"head {r.HeadshotShare:0}%"), Theme.Gold);
+        var cells = Blocks.Cells(Width, Height, Shares).ToArray();
+        Tile(g, cells[0], L.T("Винрейт", "Win rate"), $"{r.All.Percent:0}%", Of(r.All), Rate(r.All));
+        DrawForm(g, cells[0], r.MatchList.Take(FormShown).Reverse().Select(m => m.Win).ToList());
+        Tile(g, cells[1], L.T("Рейтинг", "Ranked"), r.Ranked.Matches == 0 ? "—" : $"{r.Ranked.Percent:0}%", Of(r.Ranked), Rate(r.Ranked));
+        Tile(g, cells[2], L.T("Обычные", "Unranked"), r.Normal.Matches == 0 ? "—" : $"{r.Normal.Percent:0}%", Of(r.Normal), Rate(r.Normal));
+        Tile(g, cells[3], L.T("КДА", "KDA"), $"{r.Kda:0.00}", $"{r.Kills:0.0} / {r.Deaths:0.0} / {r.Assists:0.0}", Theme.Text);
+        Tile(g, cells[4], L.T("Меткость", "Accuracy"), r.HeroAccuracy > 0 ? $"{r.HeroAccuracy:0}%" : "—", L.T($"в голову {r.HeadshotShare:0}%", $"head {r.HeadshotShare:0}%"), Theme.Text);
     }
 
-    void Tile(Graphics g, int x, int width, string caption, string value, string note, Color color)
+    static void Tile(Graphics g, Rectangle bounds, string caption, string value, string note, Color color)
     {
-        Blocks.Tile(g, new Rectangle(x, 0, width - 1, Height - 1), caption, value, note, color, ValueFont);
+        Blocks.Tile(g, bounds, caption, value, note, color);
+    }
+
+    static void DrawForm(Graphics g, Rectangle cell, List<bool> wins)
+    {
+        if (wins.Count == 0) return;
+        var step = Theme.S(14);
+        var tall = Theme.S(26);
+        var left = cell.Right - Theme.S(14) - step * wins.Count + Theme.S(4);
+        var bottom = cell.Y + Theme.S(56);
+        TextRenderer.DrawText(g, L.T($"последние {wins.Count}", $"last {wins.Count}"), Ui.Small, new Rectangle(cell.X, cell.Y + Theme.S(8), cell.Width - Theme.S(14), Theme.S(18)), Theme.Muted, Ui.Raw | TextFormatFlags.Right);
+        for (var i = 0; i < wins.Count; i++)
+        {
+            var height = wins[i] ? tall : tall / 2;
+            Ui.Fill(g, new Rectangle(left + step * i, bottom - height, step - Theme.S(4), height), wins[i] ? Theme.Good : Theme.Error);
+        }
+        TextRenderer.DrawText(g, L.T("высокие — победы", "tall ones are wins"), Ui.Small, new Rectangle(cell.X, cell.Y + Theme.S(57), cell.Width - Theme.S(14), Theme.S(18)), Theme.Muted, Ui.Raw | TextFormatFlags.Right);
     }
 
     static string Of(WinRate rate)
@@ -321,46 +365,51 @@ sealed class TilesView : Control
 
     static Color Rate(WinRate rate)
     {
-        return rate.Matches == 0 ? Theme.Muted : rate.Wins * 2 >= rate.Matches ? Theme.AccentHover : Theme.Error;
+        return rate.Matches == 0 ? Theme.Muted : rate.Wins * 2 >= rate.Matches ? Theme.Good : Theme.Error;
     }
 }
 
-sealed class LaneCard : Painted
+sealed class LaneCard : Painted, ISheets
 {
     public const int Bars = 6;
 
-    static readonly Font PercentFont = new("Segoe UI Semibold", 20f);
-
-    static int Pad => Theme.S(16);
-    static int BarsTop => Theme.S(66);
-    static int TodoRow => Theme.S(32);
-    static int TodoHead => Theme.S(28);
+    static int Pad => Theme.S(15);
+    static int HeadTop => Theme.S(9);
+    static int HeadBottom => Theme.S(74);
+    static int BarsTop => Theme.S(83);
+    static int TodoRow => Theme.S(29);
+    static int TodoGap => Theme.S(8);
 
     readonly LaneReport _lane;
     readonly List<Advice> _advice;
+    readonly HoverTips _spots;
     int _stretch;
 
-    public LaneCard(LaneReport lane, List<Advice> advice, ToolTip tips, Action<Advice> act)
+    public LaneCard(LaneReport lane, List<Advice> advice, bool weak, ToolTip tips, Action<Advice> act)
     {
         _lane = lane;
         _advice = advice;
+        Weak = weak;
+        _spots = new HoverTips(this);
         BackColor = Theme.Card;
         for (var i = 0; i < advice.Count; i++)
         {
             var item = advice[i];
             var button = item.Kind switch
             {
-                AdviceKind.Aim or AdviceKind.Farm => Ui.Flat(L.T("Запустить", "Start"), Theme.Accent, Theme.AccentHover, Theme.Text, Ui.Strong),
-                AdviceKind.Movement => Ui.Flat("Hyperline", Theme.Link, Theme.LinkHover, Theme.Text, Ui.Strong),
-                _ => Ui.Flat(L.T("Что купить", "What to buy"), Theme.CardHover, Theme.Border, Theme.Text, Ui.Small),
+                AdviceKind.Aim or AdviceKind.Farm => Ui.Flat(L.T("Запустить", "Start"), Theme.Accent, Theme.AccentHover, Theme.OnAccent, Ui.SmallButton),
+                AdviceKind.Movement => Ui.Flat("Hyperline", Theme.Link, Theme.LinkHover, Theme.OnAccent, Ui.SmallButton),
+                _ => Ui.Flat(L.T("Что купить", "What to buy"), Theme.Card, Theme.CardHover, Theme.Text, Ui.SmallButton),
             };
-            button.Size = new Size(Theme.S(100), Theme.S(24));
+            button.Size = new Size(Theme.S(102), Theme.S(26));
             button.Tag = i;
             button.Click += (_, _) => act(item);
             tips.SetToolTip(button, string.Join("\n", item.Reasons));
             Controls.Add(button);
         }
     }
+
+    public IEnumerable<Rectangle> Sheets => [new Rectangle(0, 0, Width, Height)];
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int Stretch
@@ -374,15 +423,15 @@ sealed class LaneCard : Painted
         }
     }
 
-    int BarRow => Theme.S(18) + _stretch;
+    public bool Weak { get; }
 
-    int TodoTop => BarsTop + BarRow * Bars + Theme.S(10);
+    int BarRow => Theme.S(20) + _stretch;
 
-    int AdviceRow => Math.Max(TodoRow, (Height - TodoTop - TodoHead - Theme.S(8)) / Math.Max(1, _advice.Count));
+    int TodoTop => BarsTop + BarRow * Bars + TodoGap;
 
     public int HeightFor(int stretch)
     {
-        return BarsTop + (Theme.S(18) + stretch) * Bars + Theme.S(10) + TodoHead + TodoRow * Math.Max(1, _advice.Count) + Theme.S(8);
+        return BarsTop + (Theme.S(20) + stretch) * Bars + TodoGap * 2 + TodoRow * Math.Max(1, _advice.Count) + Theme.S(3);
     }
 
     protected override void OnSizeChanged(EventArgs e)
@@ -393,29 +442,36 @@ sealed class LaneCard : Painted
 
     void PlaceButtons()
     {
+        _spots.Clear();
         foreach (Control control in Controls)
-            if (control.Tag is int index) control.Location = new Point(Width - Pad - control.Width, TodoTop + TodoHead + AdviceRow * index + (TodoRow - control.Height) / 2);
+        {
+            if (control.Tag is not int index) continue;
+            var top = TodoTop + TodoGap + TodoRow * index;
+            control.Location = new Point(Width - Pad - control.Width, top + (TodoRow - control.Height) / 2);
+            _spots.Add(new Rectangle(0, top, Width, TodoRow), string.Join("\n", _advice[index].Reasons));
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = Prepare(e, Theme.Back);
-        var card = new Rectangle(0, 0, Width - 1, Height - 1);
-        Ui.Card(g, card, Theme.Card);
-        using (var top = new SolidBrush(Ui.LaneColor(_lane.Lane)))
-        using (var clip = Ui.Round(card, Theme.Radius))
-        {
-            g.SetClip(clip);
-            g.FillRectangle(top, 0, 0, Width, Theme.S(5));
-            g.ResetClip();
-        }
-
+        var g = Prepare(e, Theme.Card);
         var n = Math.Max(1, _lane.Matches);
         var win = 100.0 * _lane.Wins / n;
         var inner = Width - Pad * 2;
-        TextRenderer.DrawText(g, _lane.Name, Ui.Heading, new Point(Pad - Theme.S(1), Theme.S(15)), Theme.Text, Ui.Raw);
-        TextRenderer.DrawText(g, $"{win:0}%", PercentFont, new Rectangle(Pad, Theme.S(8), inner, Theme.S(40)), Ui.Grade(win >= 50 ? 60 : win >= 45 ? 45 : 0), Ui.Raw | TextFormatFlags.Right);
-        TextRenderer.DrawText(g, Ui.Matches(_lane.Matches) + L.T(" · доля побед", " · win rate"), Ui.Small, new Point(Pad, Theme.S(42)), Theme.Muted, Ui.Raw);
+        var tone = Weak ? Tone.BadSolid : win >= 50 ? Tone.Good : win >= 45 ? Tone.Mid : Tone.Bad;
+        var ink = Plates.Ink(tone);
+        Ui.Fill(g, new Rectangle(0, HeadTop, Width, HeadBottom - HeadTop), Plates.Back(tone));
+        if (Weak)
+        {
+            var edge = Theme.S(3);
+            Ui.Fill(g, new Rectangle(0, 0, edge, Height), Theme.Error);
+            Ui.Fill(g, new Rectangle(Width - edge, 0, edge, Height), Theme.Error);
+            Ui.Fill(g, new Rectangle(0, Height - edge, Width, edge), Theme.Error);
+        }
+        Ui.Fill(g, new Rectangle(0, 0, Width, HeadTop), Ui.LaneColor(_lane.Lane));
+        TextRenderer.DrawText(g, _lane.Name, Fonts.Name, new Rectangle(Pad - Theme.S(1), Theme.S(17), inner - Theme.S(86), Theme.S(28)), ink, Ui.Plain);
+        TextRenderer.DrawText(g, $"{win:0}%", Ui.Huge, new Rectangle(Pad, Theme.S(18), inner, Theme.S(46)), ink, Ui.Raw | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, Ui.Matches(_lane.Matches) + L.T(" · доля побед", " · win rate"), Ui.Small, new Point(Pad, Theme.S(47)), ink, Ui.Raw);
 
         var rows = new[]
         {
@@ -426,23 +482,21 @@ sealed class LaneCard : Painted
             (L.T("Смерти", "Deaths"), _lane.DeathsAhead),
             (L.T("Урон по тебе", "Damage taken"), _lane.DamageTakenAhead),
         };
-        var label = Theme.S(94);
-        var value = Theme.S(42);
+        var label = Theme.S(92);
+        var value = Theme.S(44);
         for (var i = 0; i < rows.Length; i++)
         {
             var y = BarsTop + BarRow * i;
             var percent = 100.0 * rows[i].Item2 / n;
             TextRenderer.DrawText(g, rows[i].Item1, Ui.Small, new Rectangle(Pad, y, label, BarRow), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
-            Ui.Bar(g, new Rectangle(Pad + label, y + (BarRow - Theme.S(9)) / 2, inner - label - value, Theme.S(9)), percent, Ui.Grade(percent), true);
-            TextRenderer.DrawText(g, $"{percent:0}%", Ui.Strong, new Rectangle(Pad, y, inner, BarRow), Ui.Grade(percent), Ui.Raw | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            Ui.Bar(g, new Rectangle(Pad + label, y + (BarRow - Theme.S(10)) / 2, inner - label - value - Theme.S(8), Theme.S(10)), percent, Ui.Grade(percent), true);
+            Plates.Value(g, $"{percent:0}%", new Rectangle(Pad + inner - value, y + (BarRow - Theme.S(18)) / 2, value, Theme.S(18)), Plates.Grade(percent));
         }
 
-        using (var line = new Pen(Theme.Border))
-            g.DrawLine(line, Pad, TodoTop, Width - Pad, TodoTop);
-        TextRenderer.DrawText(g, L.T("ТРЕНИРУЙ", "TRAIN"), Ui.Caps, new Point(Pad, TodoTop + Theme.S(9)), Theme.Muted, Ui.Raw);
+        Ui.Dashes(g, Pad, TodoTop, inner);
         if (_advice.Count == 0)
         {
-            TextRenderer.DrawText(g, L.T("Слабых мест не найдено", "No weak spots found"), Ui.Text, new Rectangle(Pad, TodoTop + TodoHead, inner, TodoRow), Theme.Muted, Ui.Plain | TextFormatFlags.VerticalCenter);
+            Plates.Draw(g, new Chip(L.T("Слабых мест не найдено", "No weak spots found"), Tone.Good), Pad, TodoTop + TodoGap + (TodoRow - Plates.Height) / 2);
             return;
         }
 
@@ -455,21 +509,17 @@ sealed class LaneCard : Painted
                 AdviceKind.Movement => L.T("Мувмент", "Movement"),
                 _ => L.T("Выживание", "Survival"),
             };
-            var y = TodoTop + TodoHead + AdviceRow * i;
-            TextRenderer.DrawText(g, text, Ui.Text, new Rectangle(Pad, y, inner - Theme.S(108), TodoRow), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
-            var lead = Theme.S(28);
-            var room = AdviceRow - lead;
-            if (room >= Theme.S(18) && _advice[i].Reasons.Count > 0)
-                TextRenderer.DrawText(g, _advice[i].Reasons[0], Ui.Small, new Rectangle(Pad, y + lead, inner, room), Theme.Muted, Ui.Wrap | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, text, Ui.Text, new Rectangle(Pad, TodoTop + TodoGap + TodoRow * i, inner - Theme.S(108), TodoRow), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
         }
+
+        var bottom = TodoTop + TodoGap + TodoRow * _advice.Count;
+        if (Weak && Height - bottom >= Theme.S(36)) Piece.Stamp(g, L.T("слабое место", "weak spot"), new PointF(Width * 0.62f, (bottom + Height - Theme.S(2)) / 2f), -4, Theme.Factor * 12.5f);
     }
 }
 
-sealed class DeathsPanel : Painted
+sealed class DeathsPanel : Painted, ISheets
 {
-    static int Pad => Theme.S(16);
-    static int Row => Theme.S(20);
-    static int ContentTop => Theme.S(40);
+    static int Pad => Theme.S(18);
 
     readonly LauncherSettings _settings;
     readonly FlatButton _more;
@@ -478,14 +528,16 @@ sealed class DeathsPanel : Painted
     public DeathsPanel(LauncherSettings settings)
     {
         _settings = settings;
-        BackColor = Theme.Card;
-        _more = Ui.Flat(L.T("Подробнее", "Details"), Theme.CardHover, Theme.Border, Theme.Text, Ui.Small);
+        BackColor = Theme.Side;
+        _more = Ui.Flat(L.T("Подробнее", "Details"), Theme.Card, Theme.CardHover, Theme.Text, Ui.SmallButton);
         _more.Size = new Size(Math.Max(Theme.S(96), _more.FitWidth), Theme.S(24));
         _more.Click += (_, _) => DetailsRequested?.Invoke();
         Controls.Add(_more);
     }
 
     public event Action? DetailsRequested;
+
+    public IEnumerable<Rectangle> Sheets => [new Rectangle(0, 0, Width, Height)];
 
     public void Display(StatsReport report)
     {
@@ -497,43 +549,46 @@ sealed class DeathsPanel : Painted
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
-        _more.Location = new Point(Width - _more.Width - Theme.S(12), Theme.S(9));
+        _more.Location = new Point(Width - _more.Width - Theme.S(8), Theme.S(6));
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = Prepare(e, Theme.Back);
-        Ui.Card(g, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Card);
+        var g = Prepare(e, Theme.Side);
         if (_report is not { } r) return;
 
-        var left = Theme.S(290) + (Width - Theme.S(832)) / 4;
-        var label = Theme.S(160);
-        var value = Theme.S(40);
-        TextRenderer.DrawText(g, L.T("ОТ ЧЕГО УМИРАЮ", "WHAT KILLS ME"), Ui.Caps, new Point(Pad, Theme.S(13)), Theme.Muted, Ui.Raw);
+        TextRenderer.DrawText(g, L.T("ОТ ЧЕГО УМИРАЮ", "WHAT KILLS ME"), Ui.Caps, new Point(Pad, Theme.S(10)), Theme.SideMuted, Ui.Raw);
         if (r.DeathKinds.Count == 0)
         {
-            TextRenderer.DrawText(g, L.T("В загруженных матчах данных о смертях нет.", "No death data in the loaded matches."), Ui.Text, new Point(Pad, ContentTop), Theme.Muted, Ui.Raw);
+            TextRenderer.DrawText(g, L.T("В загруженных матчах данных о смертях нет.", "No death data in the loaded matches."), Ui.Text, new Point(Pad, Theme.S(38)), Theme.DarkText, Ui.Raw);
             return;
         }
 
-        for (var i = 0; i < r.DeathKinds.Count && i < 3; i++)
-        {
-            var kind = r.DeathKinds[i];
-            var y = ContentTop - Theme.S(4) + Row * i;
-            var name = char.ToUpperInvariant(kind.Title[0]) + kind.Title[1..];
-            TextRenderer.DrawText(g, name, Ui.Small, new Rectangle(Pad, y, label, Row), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
-            Ui.Bar(g, new Rectangle(Pad + label, y + (Row - Theme.S(8)) / 2, left - label - value, Theme.S(8)), kind.Percent, Theme.Gold, false);
-            TextRenderer.DrawText(g, $"{kind.Percent:0}%", Ui.Small, new Rectangle(Pad, y, left, Row), Theme.Gold, Ui.Raw | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-        }
+        var left = Math.Min(Theme.S(230) + (Width - Theme.S(832)) / 4, Theme.S(420));
+        var percent = $"{r.DeathKinds[0].Percent:0}%";
+        TextRenderer.DrawText(g, percent, Ui.Huge, new Point(Pad - Theme.S(2), Theme.S(27)), Theme.DarkBad, Ui.Raw);
+        var x = Pad + TextRenderer.MeasureText(g, percent, Ui.Huge, Size.Empty, Ui.Raw).Width + Theme.S(10);
+        TextRenderer.DrawText(g, r.DeathKinds[0].Title, Ui.Text, new Rectangle(x, Theme.S(27), Pad + left - x, Theme.S(40)), Theme.DarkText, Ui.Wrap | TextFormatFlags.VerticalCenter);
+        Blocks.Shares(g, r.DeathKinds, new Rectangle(Pad, Theme.S(73), left, Theme.S(8)), false);
+        if (r.DeathItems.Count == 0) return;
 
-        var x = Pad + left + Theme.S(32);
-        var against = r.DeathItems.Count > 0 ? " · " + r.DeathItems[0].Against.ToUpperInvariant() : "";
-        TextRenderer.DrawText(g, L.T("ЧТО ПОКУПАТЬ", "WHAT TO BUY") + against, Ui.Caps, new Rectangle(x, Theme.S(13), _more.Left - x - Theme.S(8), Theme.S(18)), Theme.Muted, Ui.Plain);
-        var items = r.DeathItems.Where(i => i.Against == r.DeathItems[0].Against).Take(Width > Theme.S(1100) ? 3 : 2).ToList();
-        if (items.Count == 0) return;
-        var gap = Theme.S(18);
-        var width = (Width - x - Pad - gap * (items.Count - 1)) / items.Count;
+        var start = Pad + left + Theme.S(24);
+        TextRenderer.DrawText(g, r.DeathItems[0].Against.ToUpperInvariant(), Ui.Caps, new Rectangle(start, Theme.S(10), _more.Left - start - Theme.S(8), Theme.S(18)), Theme.SideMuted, Ui.Plain);
+        var items = r.DeathItems.Where(i => i.Against == r.DeathItems[0].Against).Take(3).ToList();
+        var cell = (Width - start - Theme.S(4)) / Math.Max(3, items.Count);
+        var icon = Theme.S(48);
         for (var i = 0; i < items.Count; i++)
-            ItemPainter.Draw(g, new Rectangle(x + (width + gap) * i, ContentTop + Theme.S(4), width, Theme.S(46)), items[i], Pictures.Item(_settings.DataDir, items[i].Class), true);
+        {
+            var at = start + cell * i;
+            ItemPainter.Square(g, new Rectangle(at, Theme.S(34), icon, icon), items[i], Pictures.Item(_settings.DataDir, items[i].Class), Theme.Back);
+            var text = at + icon + Theme.S(9);
+            var room = cell - icon - Theme.S(13);
+            var name = TextRenderer.MeasureText(g, items[i].Name, Ui.Strong, new Size(room, int.MaxValue), Ui.Wrap).Height;
+            var line = Theme.S(18);
+            var top = Theme.S(34) + Math.Max(0, (icon - Math.Min(name, line * 2) - line) / 2);
+            TextRenderer.DrawText(g, items[i].Name, Ui.Strong, new Rectangle(text, top - Theme.S(1), room, line * 2), Theme.DarkText, Ui.Wrap | TextFormatFlags.EndEllipsis);
+            var count = items[i].Missing ? Ui.Matches(items[i].Count) : items[i].Total > 0 ? L.T($"куплен в {items[i].Count} из {items[i].Total}", $"bought in {items[i].Count} of {items[i].Total}") : "";
+            TextRenderer.DrawText(g, count, Ui.Small, new Rectangle(text, top + Math.Min(name, line * 2), room, line), items[i].Have ? Theme.DarkGood : Theme.DarkBad, Ui.Plain);
+        }
     }
 }

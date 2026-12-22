@@ -145,7 +145,7 @@
 - `<DataDir>/match-cache.json` — разобранные матчи (`MatchCache.CurrentVersion` 2: с покупками; смена
   версии заставляет скачать подробности заново; матч без `Enemies` докачивается при обновлении), `catalog.json` (английские названия — `catalog-english.json`) — названия и предметы защиты,
   `items/*.png` и `heroes/*.png` — картинки, `counters.json` — статистика предметов против героев,
-  `match-stats.json` — готовый отчёт (`StatsReport`, `Version` 5, с `Killers`, `MatchList` и покупками):
+  `match-stats.json` — готовый отчёт (`StatsReport`, `Version` 6: у предметов числа `Share`, `Usual`, `Count`, `Total`, `Missing`; старую версию страница пересобирает из кеша; с `Killers`, `MatchList` и покупками):
   его читает страница при открытии, он же для других программ.
 - Кнопка «Запустить» в карточке линии переключает на «Тренировки» и запускает Аим на этой линии: ключ локации
   (`Lanes.<номер>.AimLocation`: `yellow`, `blue`, `green`) уходит в `data/launch.json` полем `location`,

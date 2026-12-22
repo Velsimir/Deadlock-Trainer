@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace DeadlockTrainer.Launcher;
 
@@ -9,6 +10,7 @@ interface IMotion
 
 static class Motion
 {
+    const uint ClientAnimation = 0x1042;
     const int Interval = 15;
     const float LongestStep = 50f;
 
@@ -20,6 +22,17 @@ static class Motion
     {
         Timer.Tick += (_, _) => Tick();
     }
+
+    public static bool Allowed { get; } = ReadAllowed();
+
+    static bool ReadAllowed()
+    {
+        var on = 1;
+        return !SystemParametersInfo(ClientAnimation, 0, ref on, 0) || on != 0;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    static extern bool SystemParametersInfo(uint action, uint parameter, ref int value, uint flags);
 
     public static void Start(IMotion motion)
     {
@@ -53,16 +66,18 @@ static class Motion
 
 sealed class Fade : IMotion
 {
-    const float Duration = 150f;
-
     readonly Control _owner;
+    readonly float _duration;
     float _value;
     float _target;
 
-    public Fade(Control owner)
+    public Fade(Control owner, float duration = 150f)
     {
         _owner = owner;
+        _duration = duration;
     }
+
+    public bool On => _target > 0f;
 
     public float Value => Motion.Smooth(_value);
 
@@ -81,7 +96,9 @@ sealed class Fade : IMotion
     public void To(bool on)
     {
         _target = on ? 1f : 0f;
-        if (_value != _target) Motion.Start(this);
+        if (_value == _target) return;
+        if (Motion.Allowed) Motion.Start(this);
+        else Set(on);
     }
 
     public void Set(bool on)
@@ -98,7 +115,7 @@ sealed class Fade : IMotion
     public bool Step(float milliseconds)
     {
         if (_owner.IsDisposed) return false;
-        var step = milliseconds / Duration;
+        var step = milliseconds / _duration;
         _value = _value < _target ? Math.Min(_target, _value + step) : Math.Max(_target, _value - step);
         _owner.Invalidate();
         return _value != _target;

@@ -4,9 +4,9 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class MatchesPage : PageBase
 {
-    readonly Label _empty = new() { UseMnemonic = false, Font = new Font("Segoe UI", 11f), ForeColor = Theme.Muted };
-    readonly Panel _listPanel = new() { AutoScroll = true, BackColor = Theme.Back };
-    readonly Panel _detailPanel = new() { AutoScroll = true, BackColor = Theme.Back };
+    readonly BoardLabel _empty = new(Fonts.Large, Theme.Light, true);
+    readonly ScrollSheet _listPanel;
+    readonly ScrollSheet _detailPanel;
     readonly MatchListView _list;
     readonly MatchDetailView _detail;
     readonly Picker _hero = new(L.T("Герой", "Hero"));
@@ -17,7 +17,7 @@ public sealed class MatchesPage : PageBase
     StatsData? _data;
     StatsReport? _report;
 
-    public MatchesPage(LauncherSettings settings) : base(L.T("Матчи", "Matches"))
+    public MatchesPage(LauncherSettings settings) : base(L.T("Дело: матчи", "Case: matches"), "page-matches")
     {
         foreach (var (picker, width) in new[] { (_hero, 190), (_lane, 150), (_mode, 150), (_result, 160) })
         {
@@ -27,15 +27,13 @@ public sealed class MatchesPage : PageBase
         }
         Controls.Add(_empty);
 
-        Ui.DarkScroll(_listPanel);
         _list = new MatchListView(settings);
         _list.SelectionChanged += ShowSelected;
-        _listPanel.Controls.Add(_list);
+        _listPanel = new ScrollSheet(_list);
         Controls.Add(_listPanel);
 
-        Ui.DarkScroll(_detailPanel);
         _detail = new MatchDetailView(settings);
-        _detailPanel.Controls.Add(_detail);
+        _detailPanel = new ScrollSheet(_detail);
         Controls.Add(_detailPanel);
     }
 
@@ -50,14 +48,13 @@ public sealed class MatchesPage : PageBase
         var top = Top1 + (_data == null ? 0 : Theme.ControlHeight + Theme.S(12));
         _empty.SetBounds(Pad, top + Theme.S(14), Math.Min(Inner, Theme.S(620)), Theme.S(80));
 
-        var height = Height - top - Theme.S(14);
+        var height = Height - top - Theme.S(20);
         var listWidth = Math.Clamp(Inner * 38 / 100, Theme.S(316), Theme.S(420));
         var gap = Theme.S(16);
-        var bar = SystemInformation.VerticalScrollBarWidth + Theme.S(6);
         _listPanel.SetBounds(Pad, top, listWidth, height);
-        _list.Width = listWidth - bar;
+        _list.Width = _listPanel.Room;
         _detailPanel.SetBounds(Pad + listWidth + gap, top, Inner - listWidth - gap, height);
-        _detail.Fit(_detailPanel.Width - bar);
+        _detail.Fit(_detailPanel.Room);
     }
 
     public void Display(StatsReport? full, StatsData? data)
@@ -89,7 +86,7 @@ public sealed class MatchesPage : PageBase
     public void Select(int index, bool bottom)
     {
         _list.Select(index);
-        if (bottom) _detailPanel.AutoScrollPosition = new Point(0, _detail.Height);
+        if (bottom) _detailPanel.ScrollTo(_detail.Height);
     }
 
     void Apply()
@@ -102,8 +99,10 @@ public sealed class MatchesPage : PageBase
         _detailPanel.Visible = has;
         _empty.Visible = !has;
         if (_full != null && !has) _empty.Text = L.T("По этому отбору матчей нет.", "No matches for this filter.");
-        Subtitle(_full == null ? "" : filtered ? L.T($"{_report!.MatchList.Count} из {_full.MatchList.Count}", $"{_report!.MatchList.Count} of {_full.MatchList.Count}") : Ui.Matches(_full.MatchList.Count));
-        _listPanel.AutoScrollPosition = Point.Empty;
+        Subtitle(_full == null || !filtered ? "" : L.T($"{_report!.MatchList.Count} из {_full.MatchList.Count}", $"{_report!.MatchList.Count} of {_full.MatchList.Count}"));
+        var wins = has ? _report!.MatchList.Count(m => m.Win) : 0;
+        Marks(has ? [new Chip("", Tone.Good, Ui.Wins(wins)), new Chip("", Tone.Bad, Ui.Losses(_report!.MatchList.Count - wins))] : []);
+        _listPanel.ScrollTo(0);
         _list.Display(has ? _report : null, filtered ? L.T("Отобранные матчи", "Selected matches") : L.T("Все матчи", "All matches"));
         ShowSelected();
     }
@@ -111,7 +110,7 @@ public sealed class MatchesPage : PageBase
     void ShowSelected()
     {
         if (_report is not { MatchList.Count: > 0 }) return;
-        _detailPanel.AutoScrollPosition = Point.Empty;
+        _detailPanel.ScrollTo(0);
         _detail.Display(_report, _list.Selected == 0 ? null : _report.MatchList[_list.Selected - 1]);
     }
 }
@@ -144,6 +143,11 @@ sealed class MatchListView : Control
         return match.Ranked ? L.T("рейтинг", "ranked") : L.T("обычный", "unranked");
     }
 
+    static string ShortMode(MatchReport match)
+    {
+        return match.Ranked ? L.T("рейт.", "ranked") : L.T("обыч.", "unranked");
+    }
+
     public static string Result(MatchReport match)
     {
         return match.Win ? L.T("Победа", "Win") : L.T("Поражение", "Loss");
@@ -165,13 +169,7 @@ sealed class MatchListView : Control
         if (index == _selected) return;
         _selected = index;
         Invalidate();
-        if (Parent is ScrollableControl panel)
-        {
-            var top = _selected * Row;
-            var offset = -panel.AutoScrollPosition.Y;
-            if (top < offset) panel.AutoScrollPosition = new Point(0, top);
-            else if (top + Row > offset + panel.ClientSize.Height) panel.AutoScrollPosition = new Point(0, top + Row - panel.ClientSize.Height);
-        }
+        (Parent as ScrollSheet)?.Reveal(_selected * Row, (_selected + 1) * Row);
         SelectionChanged?.Invoke();
     }
 
@@ -218,41 +216,52 @@ sealed class MatchListView : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
+        g.Clear(Theme.Card);
 
         var first = Math.Max(0, e.ClipRectangle.Top / Row);
         var last = Math.Min(_matches.Count, e.ClipRectangle.Bottom / Row);
         for (var i = first; i <= last; i++)
         {
             var y = i * Row;
-            var bounds = new Rectangle(0, y + Theme.S(2), Width - 1, Row - Theme.S(4));
-            if (i == _selected || _rows[i] > 0f) Ui.Card(g, bounds, i == _selected ? Motion.Mix(Theme.Card, Theme.CardHover, _rows[i] * 0.4f) : Motion.Mix(Theme.Back, Theme.Card, _rows[i] * 0.75f));
+            var bounds = new Rectangle(0, y + Theme.S(2), Width, Row - Theme.S(4));
+            var match = i == 0 ? null : _matches[i - 1];
+            var back = match == null ? Theme.Side : match.Win ? Theme.WinRow : Theme.LossRow;
+            Ui.Fill(g, bounds, Motion.Mix(back, match == null ? Theme.Muted : Theme.CardPress, i == _selected ? 0.35f : _rows[i] * 0.35f));
+            if (match != null) Ui.Fill(g, new Rectangle(0, bounds.Y, Theme.S(7), bounds.Height), match.Win ? Theme.Good : Theme.Error);
             if (i == _selected)
             {
-                using var gold = new SolidBrush(Theme.Gold);
-                g.FillRectangle(gold, 0, y + Theme.S(8), Theme.S(3), Row - Theme.S(16));
+                var thick = Theme.S(2);
+                for (var step = 0; step < thick; step++) Ui.Outline(g, new Rectangle(step, bounds.Y + step, bounds.Width - 1 - step * 2, bounds.Height - 1 - step * 2), match == null ? Theme.Accent : Theme.Text);
             }
 
-            if (i == 0)
+            if (match == null)
             {
-                TextRenderer.DrawText(g, _title, Ui.Strong, new Point(Theme.S(14), y + Theme.S(7)), Theme.Text, Ui.Raw);
-                TextRenderer.DrawText(g, L.T("Кто убивает чаще и что покупать", "Who kills you most and what to buy"), Ui.Small, new Rectangle(Theme.S(14), y + Theme.S(26), Width - Theme.S(20), Theme.S(18)), Theme.Muted, Ui.Plain);
+                TextRenderer.DrawText(g, L.T("Кто убивает чаще всего", "Who kills you most"), Ui.Strong, new Rectangle(Theme.S(14), y + Theme.S(6), Width - Theme.S(20), Theme.S(19)), Theme.DarkText, Ui.Plain);
+                TextRenderer.DrawText(g, _title + L.T(" · что покупать", " · what to buy"), Ui.Small, new Rectangle(Theme.S(14), y + Theme.S(25), Width - Theme.S(20), Theme.S(18)), Theme.SideMuted, Ui.Plain);
                 continue;
             }
 
-            var match = _matches[i - 1];
-            var size = Theme.S(32);
-            HeroPainter.Draw(g, new Rectangle(Theme.S(12), y + (Row - size) / 2, size, size), Pictures.Hero(_settings.DataDir, match.HeroId), match.Hero);
-            var x = Theme.S(54);
+            var size = Theme.S(34);
+            HeroPainter.Draw(g, new Rectangle(Theme.S(13), y + (Row - size) / 2, size, size), Pictures.Hero(_settings.DataDir, match.HeroId), match.Hero);
+            var x = Theme.S(56);
             var right = Theme.S(92);
             TextRenderer.DrawText(g, match.Hero, Ui.Strong, new Rectangle(x, y + Theme.S(7), Width - x - right, Theme.S(18)), Theme.Text, Ui.Plain);
             var day = DateTimeOffset.FromUnixTimeSeconds(match.StartTime).LocalDateTime;
-            var lane = match.LaneName.Length > 0 ? $" · {match.LaneName}" : "";
-            TextRenderer.DrawText(g, $"{day:dd.MM}{lane} · {Mode(match)}", Ui.Small, new Rectangle(x, y + Theme.S(26), Width - x - right, Theme.S(18)), Theme.Muted, Ui.Plain);
-            var edge = new Rectangle(Width - right - Theme.S(10), y + Theme.S(7), right, Theme.S(18));
-            TextRenderer.DrawText(g, MatchListView.Result(match), Ui.Strong, edge, match.Win ? Theme.AccentHover : Theme.Error, Ui.Raw | TextFormatFlags.Right);
+            var score = $"{match.Kills}/{match.Deaths}/{match.Assists}";
+            var tail = TextRenderer.MeasureText(g, Result(match), Ui.Small, Size.Empty, Ui.Raw).Width + Theme.S(16);
+            var date = $"{day:dd.MM}";
+            TextRenderer.DrawText(g, date, Ui.Small, new Point(x, y + Theme.S(26)), Theme.Muted, Ui.Raw);
+            var next = x + TextRenderer.MeasureText(g, date, Ui.Small, Size.Empty, Ui.Raw).Width + Theme.S(8);
+            if (match.LaneName.Length > 0)
+            {
+                Ui.Fill(g, new Rectangle(next, y + Theme.S(31), Theme.S(9), Theme.S(9)), Ui.LaneColor(match.Lane));
+                next += Theme.S(14);
+            }
+            TextRenderer.DrawText(g, match.LaneName.Length > 0 ? $"{match.LaneName} · {ShortMode(match)}" : Mode(match), Ui.Small, new Rectangle(next, y + Theme.S(26), Width - next - tail, Theme.S(18)), Theme.Muted, Ui.Plain);
+            var edge = new Rectangle(Width - right - Theme.S(10), y + Theme.S(5), right, Theme.S(20));
+            TextRenderer.DrawText(g, score, Ui.Button, edge, Theme.Text, Ui.Raw | TextFormatFlags.Right);
             edge.Y = y + Theme.S(26);
-            TextRenderer.DrawText(g, $"{match.Kills}/{match.Deaths}/{match.Assists}", Ui.Small, edge, Theme.Muted, Ui.Raw | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, Result(match), Ui.Small, edge, match.Win ? Theme.GoodInk : Theme.BadInk, Ui.Raw | TextFormatFlags.Right);
         }
     }
 }
@@ -260,11 +269,13 @@ sealed class MatchListView : Control
 sealed class MatchDetailView : Control
 {
     readonly LauncherSettings _settings;
+    readonly HoverTips _tips;
     StatsReport? _report;
     MatchReport? _match;
 
     public MatchDetailView(LauncherSettings settings)
     {
+        _tips = new HoverTips(this);
         _settings = settings;
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
@@ -296,12 +307,13 @@ sealed class MatchDetailView : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
+        g.Clear(Theme.Card);
         Arrange(g);
     }
 
     int Arrange(Graphics? g)
     {
+        if (g == null) _tips.Clear();
         if (_report == null) return Theme.S(10);
         return (_match == null ? Overall(g, _report) : Match(g, _report, _match)) + Theme.S(12);
     }
@@ -309,61 +321,68 @@ sealed class MatchDetailView : Control
     int Overall(Graphics? g, StatsReport report)
     {
         var width = Width;
-        var y = Theme.S(4);
-        y += Blocks.Text(g, L.T("Кто убивает чаще всего", "Who kills you most"), Ui.Heading, Theme.Text, 0, y, width) + Theme.S(4);
-        y += Blocks.Text(g, L.T($"Доля смертельного урона по тебе за {Ui.Matches(report.MatchList.Count)}. Предметы — те, что на твоём герое берут против него заметно чаще обычного: все игроки, последние 30 дней.", $"Share of lethal damage to you over {Ui.Matches(report.MatchList.Count)}. The items are those bought on your hero against this one clearly more often than usual: all players, last 30 days."), Ui.Small, Theme.Muted, 0, y, width);
-        if (report.Killers.Count == 0) return y + Theme.S(12) + Blocks.Text(g, L.T("Данных о смертях нет.", "No death data."), Ui.Text, Theme.Muted, 0, y + Theme.S(12), width);
+        if (report.Killers.Count == 0) return Theme.S(4) + Blocks.Text(g, L.T("Данных о смертях нет.", "No death data."), Ui.Text, Theme.Muted, 0, Theme.S(4), width);
 
-        foreach (var killer in report.Killers) y += Killer(g, killer, y, width, Ui.InMatches(killer.Matches), L.T("Статистики предметов против этого героя пока нет.", "No item statistics against this hero yet."));
+        var y = 0;
+        foreach (var killer in report.Killers) y += Killer(g, killer, y, width, Ui.InMatches(killer.Matches), L.T("Статистики предметов против этого героя пока нет.", "No item statistics against this hero yet."), false) + Theme.S(10);
         return y;
     }
 
-    int Killer(Graphics? g, KillerReport killer, int top, int width, string where, string nothing)
+    int Killer(Graphics? g, KillerReport killer, int top, int width, string where, string nothing, bool lacking)
     {
-        var y = top + Theme.S(18);
-        if (g != null && Blocks.Seen(g, top, Theme.S(66)))
+        var header = Theme.S(64);
+        if (g == null)
         {
-            using var line = new Pen(Theme.Border);
-            g.DrawLine(line, 0, y - Theme.S(8), width, y - Theme.S(8));
-            var icon = Theme.S(40);
-            HeroPainter.Draw(g, new Rectangle(0, y, icon, icon), Pictures.Hero(_settings.DataDir, killer.HeroId), killer.Hero);
-            var x = icon + Theme.S(12);
-            var share = Theme.S(70);
-            TextRenderer.DrawText(g, killer.Hero, Ui.Heading, new Rectangle(x, y - Theme.S(2), width - x - share, Theme.S(26)), Theme.Text, Ui.Plain);
-            TextRenderer.DrawText(g, $"{killer.Percent:0}%", Ui.Heading, new Rectangle(width - share, y - Theme.S(2), share, Theme.S(26)), Theme.Gold, Ui.Raw | TextFormatFlags.Right);
-            var kinds = killer.Kinds.Count == 0 ? L.T("тебя не убивал", "did not kill you") : string.Join(", ", killer.Kinds.Select(k => $"{k.Title} {k.Percent:0}%"));
-            TextRenderer.DrawText(g, where.Length > 0 ? $"{where} · {kinds}" : kinds, Ui.Small, new Rectangle(x, y + Theme.S(24), width - x, Theme.S(18)), Theme.Muted, Ui.Plain);
+            _tips.Add(new Rectangle(0, top, width, header), L.T("Доля смертельного урона по тебе. «×» у предмета — во сколько раз чаще обычного его берут на твоём герое против этого врага: все игроки, последние 30 дней.", "Share of the lethal damage to you. The × on an item shows how much more often than usual it is bought on your hero against this enemy: all players, last 30 days."));
         }
-        y += Theme.S(48);
-        if (killer.Causes.Count > 0) y += Blocks.Text(g, L.T("Чаще всего: ", "Most often: ") + string.Join("; ", killer.Causes.Select(c => $"{c.Name} {c.Percent:0}%")) + ".", Ui.Small, Theme.Muted, 0, y, width) + Theme.S(8);
+        else if (Blocks.Seen(g, top, header))
+        {
+            Ui.Fill(g, new Rectangle(0, top, width, header), Theme.Side);
+            HeroPainter.Draw(g, new Rectangle(0, top, header, header), Pictures.Hero(_settings.DataDir, killer.HeroId), killer.Hero, Theme.Back);
+            var x = header + Theme.S(14);
+            var share = Theme.S(140);
+            var under = where.Length > 0 ? where : killer.Kinds.Count == 0 ? L.T("тебя не убивал", "did not kill you") : "";
+            TextRenderer.DrawText(g, killer.Hero, Fonts.Name, new Rectangle(x, top + Theme.S(under.Length > 0 ? 8 : 18), width - x - share, Theme.S(28)), Theme.DarkText, Ui.Plain);
+            TextRenderer.DrawText(g, under, Ui.Small, new Rectangle(x, top + Theme.S(37), width - x - share, Theme.S(18)), Theme.SideMuted, Ui.Plain);
+            TextRenderer.DrawText(g, $"{killer.Percent:0}%", Ui.Title, new Rectangle(width - share - Theme.S(14), top + Theme.S(5), share, Theme.S(34)), killer.Percent > 0 ? Theme.DarkBad : Theme.SideMuted, Ui.Raw | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, L.T("смертельного урона", "of lethal damage"), Ui.Small, new Rectangle(width - share - Theme.S(14), top + Theme.S(39), share, Theme.S(18)), Theme.SideMuted, Ui.Raw | TextFormatFlags.Right);
+        }
+        var y = top + header + Theme.S(8);
+        y += Blocks.Kinds(g, killer.Kinds, killer.Causes, 0, y, width, false);
         y += Correct(g, killer.Correct, y, width);
-        if (killer.Items.Count > 0) y += Blocks.Items(g, _settings.DataDir, killer.Items, 0, y, width, false);
-        else if (killer.Correct.Length == 0) y += Blocks.Text(g, nothing, Ui.Small, Theme.Muted, 0, y, width) + Theme.S(4);
+        if (killer.Items.Count > 0) y += Blocks.Items(g, _settings.DataDir, killer.Items, 0, y, width, false, lacking, g == null ? _tips : null);
+        else if (killer.Correct.Length == 0) y += Blocks.Text(g, nothing, Ui.Small, Theme.Muted, 0, y, width) + Theme.S(6);
         return y - top;
     }
 
     static int Correct(Graphics? g, string items, int y, int width)
     {
-        return items.Length == 0 ? 0 : Blocks.Text(g, L.T("Верно купил: ", "Bought right: ") + items + ".", Ui.Text, Theme.AccentHover, 0, y, width) + Theme.S(8);
+        if (items.Length == 0) return 0;
+        var chips = items.Split(", ").Select(i => new Chip(i, Tone.Good)).Prepend(new Chip(L.T("Верно купил", "Bought right"), Tone.GoodSolid));
+        return Plates.Flow(g, chips, 0, y, width) + Theme.S(3);
     }
 
     int Match(Graphics? g, StatsReport report, MatchReport match)
     {
         var width = Width;
-        var y = Theme.S(4);
-        if (g != null)
+        var header = Theme.S(72);
+        if (g != null && Blocks.Seen(g, 0, header))
         {
-            var icon = Theme.S(44);
-            HeroPainter.Draw(g, new Rectangle(0, y, icon, icon), Pictures.Hero(_settings.DataDir, match.HeroId), match.Hero);
-            var x = icon + Theme.S(12);
-            var result = Theme.S(130);
-            TextRenderer.DrawText(g, match.Hero, Ui.Heading, new Rectangle(x, y - Theme.S(1), width - x - result, Theme.S(26)), Theme.Text, Ui.Plain);
-            TextRenderer.DrawText(g, MatchListView.Result(match), Ui.Heading, new Rectangle(width - result, y - Theme.S(1), result, Theme.S(26)), match.Win ? Theme.AccentHover : Theme.Error, Ui.Raw | TextFormatFlags.Right);
+            Ui.Fill(g, new Rectangle(0, 0, width, header), match.Win ? Theme.Good : Theme.Error);
+            HeroPainter.Draw(g, new Rectangle(0, 0, header, header), Pictures.Hero(_settings.DataDir, match.HeroId), match.Hero);
+            var x = header + Theme.S(14);
+            var right = Theme.S(150);
             var day = DateTimeOffset.FromUnixTimeSeconds(match.StartTime).LocalDateTime;
-            var accuracy = match.Accuracy > 0 ? L.T($" · меткость по героям {match.Accuracy:0}%", $" · hero accuracy {match.Accuracy:0}%") : "";
-            TextRenderer.DrawText(g, $"{day:dd.MM.yyyy HH:mm} · {MatchListView.Mode(match)} · {L.T("КДА", "KDA")} {match.Kills}/{match.Deaths}/{match.Assists}{accuracy}", Ui.Small, new Rectangle(x, y + Theme.S(26), width - x, Theme.S(18)), Theme.Muted, Ui.Plain);
+            TextRenderer.DrawText(g, match.Hero, Fonts.Name, new Rectangle(x, Theme.S(11), width - x - right, Theme.S(28)), Theme.OnAccent, Ui.Plain);
+            TextRenderer.DrawText(g, $"{day:dd.MM.yyyy HH:mm} · {MatchListView.Mode(match)}", Ui.Small, new Rectangle(x, Theme.S(41), width - x - right, Theme.S(18)), Theme.OnAccent, Ui.Plain);
+            TextRenderer.DrawText(g, $"{match.Kills}/{match.Deaths}/{match.Assists}", Ui.Title, new Rectangle(width - right - Theme.S(14), Theme.S(7), right, Theme.S(34)), Theme.OnAccent, Ui.Raw | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, MatchListView.Result(match), Ui.Strong, new Rectangle(width - right - Theme.S(14), Theme.S(41), right, Theme.S(20)), Theme.OnAccent, Ui.Raw | TextFormatFlags.Right);
         }
-        y += Theme.S(56);
+        var y = header + Theme.S(8);
+        var facts = new List<Chip>();
+        if (match.LaneName.Length > 0) facts.Add(new Chip(L.T("линия", "lane"), Tone.Plain, match.LaneName.ToLowerInvariant()));
+        if (match.Accuracy > 0) facts.Add(new Chip(L.T("меткость по героям", "hero accuracy"), Tone.Plain, $"{match.Accuracy:0}%"));
+        y += Plates.Flow(g, facts, 0, y, width) + Theme.S(6);
 
         if (!match.Details) return y + Blocks.Text(g, L.T("Подробностей этого матча на сайте нет: известны только итог и КДА.", "The site has no details for this match: only the result and KDA are known."), Ui.Text, Theme.Muted, 0, y, width);
 
@@ -371,7 +390,7 @@ sealed class MatchDetailView : Control
         y += Correct(g, match.Correct, y, width);
         if (!match.Lineup) y += Blocks.Text(g, match.Items.Count > 0 ? L.T("Явного совета против этого состава нет. Общая защита от того, чем убивали чаще:", "No clear advice against this lineup. General protection from what killed you most:") : L.T("Явного совета против этого состава нет.", "No clear advice against this lineup."), Ui.Small, Theme.Muted, 0, y, width) + Theme.S(8);
         else if (match.Items.Count == 0) y += Blocks.Text(g, L.T("Всё, что берут против такого состава, у тебя было.", "You had everything players buy against such a lineup."), Ui.Text, Theme.Muted, 0, y, width);
-        y += Blocks.Items(g, _settings.DataDir, match.Items, 0, y, width, false) + Theme.S(12);
+        y += Blocks.Items(g, _settings.DataDir, match.Items, 0, y, width, false, true, g == null ? _tips : null) + Theme.S(8);
 
         if (match is { Me: { } me, Rivals: { } rivals })
         {
@@ -385,30 +404,30 @@ sealed class MatchDetailView : Control
                 Compare(L.T("Смерти", "Deaths"), me.Deaths, rivals.Deaths, false),
                 Compare(L.T("Урон по тебе", "Damage taken"), me.DamageTaken, rivals.DamageTaken, false),
             };
-            y += Blocks.Bars(g, rows, 0, y, width, Theme.S(130), Theme.S(132));
-            y += Theme.S(4) + Blocks.Text(g, L.T("Числа: твоё и среднее двух соперников по линии. Шкала правее черты — ты впереди.", "Numbers: yours and the average of the two lane enemies. A bar past the mark means you are ahead."), Ui.Small, Theme.Muted, 0, y + Theme.S(4), width);
-            y += Theme.S(18);
+            y += Blocks.Bars(g, rows, 0, y, width, Theme.S(130), Theme.S(120));
+            y += Theme.S(4) + Blocks.Text(g, L.T("Твоё : среднее двух соперников. Шкала за чертой — ты впереди.", "Yours : average of the two enemies. A bar past the mark — you are ahead."), Ui.Small, Theme.Muted, 0, y + Theme.S(4), width);
+            y += Theme.S(14);
         }
 
         y += Caption(g, L.T("ЧЕМ УБИВАЛИ", "WHAT KILLED YOU"), y, width);
-        if (match.Kinds.Count > 0) y += Blocks.Kinds(g, match.Kinds, match.Causes, 0, y, width);
+        if (match.Kinds.Count > 0) y += Blocks.Kinds(g, match.Kinds, match.Causes, 0, y, width, true);
         else y += Blocks.Text(g, match.Deaths == 0 ? L.T("В этом матче ты не умирал.", "You did not die in this match.") : L.T("Данных о смертельном уроне в этом матче нет.", "No lethal damage data for this match."), Ui.Text, Theme.Muted, 0, y, width);
-        y += Theme.S(18);
+        y += Theme.S(12);
 
-        y += Caption(g, L.T("ТВОИ ПОКУПКИ · ВРЕМЯ ПОКУПКИ, ТУСКЛЫЕ — ПРОДАНЫ ИЛИ УЛУЧШЕНЫ", "YOUR PURCHASES · BUY TIME, DIMMED ONES WERE SOLD OR UPGRADED"), y, width);
+        y += Caption(g, L.T("ТВОИ ПОКУПКИ · ТУСКЛЫЕ ПРОДАНЫ ИЛИ УЛУЧШЕНЫ", "YOUR PURCHASES · DIMMED: SOLD OR UPGRADED"), y, width);
         if (match.Bought.Count == 0) y += Blocks.Text(g, L.T("Покупок в данных матча нет.", "No purchases in the match data."), Ui.Text, Theme.Muted, 0, y, width);
         else y += Blocks.Bought(g, _settings.DataDir, match.Bought, 0, y, width);
         if (match.Enemies.Count == 0) return y;
 
         y += Theme.S(14);
-        y += Caption(g, L.T("ВРАГИ · ДОЛЯ СМЕРТЕЛЬНОГО УРОНА ПО ТЕБЕ И ПРЕДМЕТЫ ПРОТИВ КАЖДОГО", "ENEMIES · SHARE OF LETHAL DAMAGE TO YOU AND ITEMS AGAINST EACH"), y, width);
-        foreach (var enemy in match.Enemies) y += Killer(g, enemy, y, width, "", L.T($"На герое {match.Hero} против него ничего не берут заметно чаще обычного.", $"On {match.Hero} nothing is bought against this hero clearly more often than usual."));
+        y += Caption(g, L.T("ВРАГИ И ПРЕДМЕТЫ ПРОТИВ КАЖДОГО", "ENEMIES AND ITEMS AGAINST EACH"), y, width);
+        foreach (var enemy in match.Enemies) y += Killer(g, enemy, y, width, "", L.T("Особых предметов против него не берут.", "No special items are bought against this hero."), true) + Theme.S(6);
         return y;
     }
 
     static int Caption(Graphics? g, string text, int y, int width)
     {
-        return Blocks.Text(g, text, Ui.Caps, Theme.Muted, 0, y, width) + Theme.S(8);
+        return Blocks.Section(g, text, 0, y, width);
     }
 
     static BarRow Compare(string label, double mine, double theirs, bool moreIsBetter)
@@ -416,7 +435,7 @@ sealed class MatchDetailView : Control
         var sum = mine + theirs;
         var share = sum <= 0 ? 50 : 100 * (moreIsBetter ? mine : theirs) / sum;
         var ahead = moreIsBetter ? mine >= theirs : mine <= theirs;
-        return new BarRow(label, share, ahead ? Theme.AccentHover : Theme.Error, $"{Number(mine)} : {Number(theirs)}", null, true);
+        return new BarRow(label, share, ahead ? Theme.Good : Theme.Error, $"{Number(mine)} : {Number(theirs)}", ahead ? Tone.Good : Tone.Bad, true);
     }
 
     static string Number(double value)
@@ -427,19 +446,15 @@ sealed class MatchDetailView : Control
 
 static class HeroPainter
 {
-    public static void Draw(Graphics g, Rectangle bounds, Image? image, string name)
+    public static void Draw(Graphics g, Rectangle bounds, Image? image, string name, Color? back = null)
     {
-        Ui.Card(g, bounds, Theme.Track);
+        Ui.Fill(g, bounds, back ?? Theme.Frame);
         if (image != null)
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            using var clip = Ui.Round(bounds, Theme.Radius);
-            var state = g.Save();
-            g.SetClip(clip, CombineMode.Intersect);
             g.DrawImage(image, bounds);
-            g.Restore(state);
             return;
         }
-        TextRenderer.DrawText(g, name.Length > 0 ? name[..1] : "?", Ui.Strong, bounds, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, name.Length > 0 ? name[..1] : "?", Ui.Strong, bounds, Theme.SideMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }

@@ -121,6 +121,16 @@ public static class DamageKind
         };
     }
 
+    public static string Short(string kind)
+    {
+        return kind switch
+        {
+            Bullet => L.T("пули", "bullets"),
+            Melee => L.T("ближний бой", "melee"),
+            _ => L.T("способности", "abilities"),
+        };
+    }
+
     public static string Against(string kind)
     {
         return kind switch

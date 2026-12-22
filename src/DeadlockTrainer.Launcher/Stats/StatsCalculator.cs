@@ -46,6 +46,8 @@ public static class StatsCalculator
             var score = taken ? signal.Score * rules.TeamItemWeight : signal.Score;
             var item = Copy(signal.Item);
             item.Value = score;
+            item.Share = signal.Share;
+            item.Usual = signal.Usual;
             item.Note = L.T(
                 $"На герое {hero} его обычно берут в {signal.Usual:0}% матчей, против такого состава — примерно в {signal.Share:0}%. Сильнее всего влияют: {because}.",
                 $"On {hero} it is usually bought in {signal.Usual:0}% of matches, against this lineup in about {signal.Share:0}%. Mostly because of: {because}.");
@@ -84,6 +86,9 @@ public static class StatsCalculator
             {
                 var item = Copy(g.First().Item);
                 item.Value = g.Count();
+                item.Count = g.Count();
+                item.Total = matches.Count;
+                item.Missing = true;
                 item.Short = L.T($"{g.Count()} из {OutOf(matches.Count)}", $"{g.Count()} of {OutOf(matches.Count)}");
                 item.Against = L.T("Чаще всего не хватало", "Missing most often");
                 item.Note = L.T("На твоих героях: ", "On your heroes: ") + string.Join(", ", g.GroupBy(p => p.HeroId).OrderByDescending(h => h.Count()).ThenBy(h => h.Key).Select(h => $"{catalog.Hero(h.Key)} {h.Count()}")) + ".";
@@ -347,6 +352,8 @@ public static class StatsCalculator
         {
             var count = detailed.Count(p => p.ContainsKey(item.Class));
             item.Have = count * 2 >= detailed.Count;
+            item.Count = count;
+            item.Total = detailed.Count;
             item.Owned = count == 0 ? L.T($"Не покупал ни разу за {Ui.Matches(detailed.Count)}{where}.", $"Never bought in {Ui.Matches(detailed.Count)}{where}.") : L.T($"Покупал в {count} из {OutOf(detailed.Count)}{where}.", $"Bought in {count} of {OutOf(detailed.Count)}{where}.");
         }
         return items;

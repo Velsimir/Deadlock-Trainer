@@ -4,7 +4,7 @@ namespace DeadlockTrainer.Launcher;
 
 public sealed class SurvivalForm : FrameForm
 {
-    SurvivalForm(LauncherSettings settings, SurvivalContent content) : base(false)
+    SurvivalForm(LauncherSettings settings, SurvivalContent content) : base(false, Theme.Card)
     {
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -17,11 +17,9 @@ public sealed class SurvivalForm : FrameForm
         var view = new SurvivalView(settings, content) { Width = Theme.S(680) };
         view.Height = view.Arrange(null);
         var limit = Theme.S(680);
-        var scroll = view.Height > limit;
-        var client = new Size(view.Width + (scroll ? SystemInformation.VerticalScrollBarWidth : 0), Theme.BarHeight + Math.Min(view.Height, limit));
-        var panel = new Panel { Bounds = new Rectangle(0, Theme.BarHeight, client.Width, client.Height - Theme.BarHeight), AutoScroll = scroll, BackColor = Theme.Back };
-        Ui.DarkScroll(panel);
-        panel.Controls.Add(view);
+        var panel = new ScrollSheet(view);
+        var client = new Size(view.Width + panel.Width - panel.Room, Theme.BarHeight + Math.Min(view.Height + Theme.S(20), limit));
+        panel.SetBounds(0, Theme.BarHeight, client.Width, client.Height - Theme.BarHeight);
         Controls.Add(panel);
         Size = OuterSize(client);
     }
@@ -68,11 +66,13 @@ sealed class SurvivalView : Control
 {
     readonly LauncherSettings _settings;
     readonly SurvivalContent _content;
+    readonly HoverTips _tips;
 
     public SurvivalView(LauncherSettings settings, SurvivalContent content)
     {
         _settings = settings;
         _content = content;
+        _tips = new HoverTips(this);
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
     }
@@ -82,33 +82,49 @@ sealed class SurvivalView : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
+        g.Clear(Theme.Card);
         Arrange(g);
     }
 
     public int Arrange(Graphics? g)
     {
-        var pad = Theme.S(24);
+        var pad = Theme.S(10);
         var inner = Width - pad * 2;
-        var y = Theme.S(2);
+        if (g == null) _tips.Clear();
+        var y = Theme.S(4);
 
-        y += Blocks.Text(g, _content.Title, Ui.Title, Theme.Text, pad - Theme.S(2), y, inner);
-        if (_content.Subtitle.Length > 0) y += Blocks.Text(g, _content.Subtitle, Ui.Text, Theme.Muted, pad, y + Theme.S(2), inner) + Theme.S(2);
-        y += Theme.S(16);
+        var share = _content.Kinds.Count == 0 ? 0 : Theme.S(150);
+        var text = inner - Theme.S(34) - share;
+        var title = Blocks.Text(null, _content.Title, Ui.Title, Theme.DarkText, 0, 0, text);
+        var subtitle = Blocks.Text(null, _content.Subtitle, Ui.Text, Theme.SideMuted, 0, 0, text);
+        var header = Math.Max(Theme.S(76), title + subtitle + Theme.S(28));
+        if (g != null && Blocks.Seen(g, y, header))
+        {
+            Ui.Fill(g, new Rectangle(pad, y, inner, header), Theme.Side);
+            Blocks.Text(g, _content.Title, Ui.Title, Theme.DarkText, pad + Theme.S(16), y + Theme.S(11), text);
+            Blocks.Text(g, _content.Subtitle, Ui.Text, Theme.SideMuted, pad + Theme.S(17), y + Theme.S(15) + title, text);
+            if (_content.Kinds.Count > 0)
+            {
+                var right = new Rectangle(pad + inner - share - Theme.S(16), y + Theme.S(9), share, Theme.S(40));
+                TextRenderer.DrawText(g, $"{_content.Kinds[0].Percent:0}%", Ui.Huge, right, Theme.DarkBad, Ui.Raw | TextFormatFlags.Right);
+                TextRenderer.DrawText(g, DamageKind.Short(_content.Kinds[0].Kind), Ui.Text, new Rectangle(right.X, right.Bottom, share, Theme.S(20)), Theme.DarkText, Ui.Raw | TextFormatFlags.Right);
+            }
+        }
+        y += header + Theme.S(14);
 
-        y += Blocks.Text(g, _content.KillsCaption, Ui.Caps, Theme.Muted, pad, y, inner) + Theme.S(8);
+        y += Blocks.Section(g, _content.KillsCaption, pad, y, inner);
         if (_content.Kinds.Count == 0) y += Blocks.Text(g, L.T("Смертей в этих данных нет.", "No deaths in this data."), Ui.Text, Theme.Muted, pad, y, inner);
-        else y += Blocks.Kinds(g, _content.Kinds, _content.Causes, pad, y, inner);
+        else y += Blocks.Kinds(g, _content.Kinds, _content.Causes, pad, y, inner, true);
 
-        y += Theme.S(20);
-        y += Blocks.Text(g, L.T("ЧТО ПОКУПАТЬ", "WHAT TO BUY"), Ui.Caps, Theme.Muted, pad, y, inner) + Theme.S(4);
+        y += Theme.S(10);
         if (_content.Items.Count == 0)
         {
-            y += Blocks.Text(g, _content.Kinds.Count == 0 ? L.T("Подсказать нечего.", "Nothing to suggest.") : L.T("Предметы появятся после кнопки «Обновить» в разделе «Статистика».", "Items will appear after you press Refresh in Statistics."), Ui.Text, Theme.Muted, pad, y + Theme.S(4), inner);
+            y += Blocks.Section(g, L.T("ЧТО ПОКУПАТЬ", "WHAT TO BUY"), pad, y, inner);
+            y += Blocks.Text(g, _content.Kinds.Count == 0 ? L.T("Подсказать нечего.", "Nothing to suggest.") : L.T("Предметы появятся после кнопки «Обновить» в разделе «Статистика».", "Items will appear after you press Refresh in Statistics."), Ui.Text, Theme.Muted, pad, y, inner);
             return y + Theme.S(24);
         }
 
-        y += Blocks.Items(g, _settings.DataDir, _content.Items, pad, y, inner, true);
+        y += Blocks.Items(g, _settings.DataDir, _content.Items, pad, y, inner, true, false, g == null ? _tips : null);
         return y + Theme.S(16);
     }
 }

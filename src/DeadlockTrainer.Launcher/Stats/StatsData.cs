@@ -24,7 +24,7 @@ public sealed class StatsData
 
     public static StatsData? Load(LauncherSettings settings, StatsReport? full)
     {
-        if (full is not { Version: StatsReport.CurrentVersion, Matches: > 0 }) return null;
+        if (full is not { Matches: > 0 }) return null;
         var rules = StatsRules.Load();
         var cache = MatchCache.Load(settings.DataDir, full.AccountId, rules.SnapshotSeconds);
         var catalog = Catalog.ReadCached(settings.DataDir);

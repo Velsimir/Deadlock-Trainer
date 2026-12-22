@@ -131,6 +131,11 @@ public sealed class DefenseItem
     public string Short { get; set; } = "";
     public string Owned { get; set; } = "";
     public bool Have { get; set; }
+    public double Share { get; set; }
+    public double Usual { get; set; }
+    public int Count { get; set; }
+    public int Total { get; set; }
+    public bool Missing { get; set; }
 }
 
 public sealed class BoughtReport
@@ -217,7 +222,7 @@ public sealed class StatsReport
 {
     public const string FileName = "match-stats.json";
 
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
 
     public int Version { get; set; } = CurrentVersion;
     public DateTime BuiltUtc { get; set; }

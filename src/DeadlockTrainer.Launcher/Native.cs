@@ -15,7 +15,6 @@ static class Native
 
     const int SizeFrame = 33;
     const int PaddedBorder = 92;
-    const int DwmDarkMode = 20;
     const int DwmCorners = 33;
     const int DwmBorderColor = 34;
     const int CornersRoundSmall = 3;
@@ -62,10 +61,9 @@ static class Native
         return id;
     }
 
-    public static void DarkFrame(IntPtr window)
+    public static void PlainFrame(IntPtr window)
     {
-        Set(window, DwmDarkMode, 1);
-        Set(window, DwmBorderColor, ColorTranslator.ToWin32(Theme.Border));
+        Set(window, DwmBorderColor, ColorTranslator.ToWin32(Theme.Side));
         SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, FrameChanged);
     }
 
@@ -100,7 +98,7 @@ static class Native
         var bitmap = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
         using var g = Graphics.FromImage(bitmap);
         var dc = g.GetHdc();
-        PrintWindow(form.Handle, dc, ClientWithContent);
+        for (var i = 0; i < 2; i++) PrintWindow(form.Handle, dc, ClientWithContent);
         g.ReleaseHdc(dc);
         return bitmap;
     }

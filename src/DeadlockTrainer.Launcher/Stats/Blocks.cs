@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace DeadlockTrainer.Launcher;
 
-readonly record struct BarRow(string Label, double Percent, Color Color, string Value, Image? Icon = null, bool Marker = false);
+readonly record struct BarRow(string Label, double Percent, Color Color, string Value, Tone Tone, bool Marker = false);
 
 static class Blocks
 {
@@ -28,17 +28,9 @@ static class Blocks
         for (var i = 0; i < rows.Count; i++)
         {
             var top = y + row * i;
-            var left = x;
-            if (rows[i].Icon is { } icon)
-            {
-                var size = Theme.S(20);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(icon, new Rectangle(x, top + (row - size) / 2, size, size));
-                left += size + Theme.S(8);
-            }
-            TextRenderer.DrawText(g, rows[i].Label, Ui.Text, new Rectangle(left, top, x + labelWidth - left - Theme.S(8), row), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
-            Ui.Bar(g, new Rectangle(x + labelWidth, top + (row - Theme.S(10)) / 2, width - labelWidth - valueWidth, Theme.S(10)), rows[i].Percent, rows[i].Color, rows[i].Marker);
-            TextRenderer.DrawText(g, rows[i].Value, Ui.Strong, new Rectangle(x + width - valueWidth, top, valueWidth, row), rows[i].Color, Ui.Raw | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, rows[i].Label, Ui.Text, new Rectangle(x, top, labelWidth - Theme.S(8), row), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
+            Ui.Bar(g, new Rectangle(x + labelWidth, top + (row - Theme.S(10)) / 2, width - labelWidth - valueWidth - Theme.S(10), Theme.S(10)), rows[i].Percent, rows[i].Color, rows[i].Marker);
+            Plates.Value(g, rows[i].Value, new Rectangle(x + width - valueWidth, top + Theme.S(2), valueWidth, row - Theme.S(4)), rows[i].Tone);
         }
         return row * rows.Count;
     }
@@ -52,16 +44,16 @@ static class Blocks
         var rows = (items.Count + perRow - 1) / perRow;
         if (g == null || !Seen(g, y, rows * cellHeight)) return rows * cellHeight;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        using var veil = new SolidBrush(Color.FromArgb(170, Theme.Back));
+        using var veil = new SolidBrush(Color.FromArgb(150, Theme.Card));
         for (var i = 0; i < items.Count; i++)
         {
             var left = x + i % perRow * cellWidth;
             var top = y + i / perRow * cellHeight;
             var frame = new Rectangle(left, top, icon, icon);
-            Ui.Card(g, frame, Theme.Track);
+            Ui.Card(g, frame, Theme.Frame);
             var inset = Theme.S(3);
             if (Pictures.Item(dataDir, items[i].Class) is { } image) g.DrawImage(image, new Rectangle(frame.X + inset, frame.Y + inset, frame.Width - inset * 2, frame.Height - inset * 2));
-            else TextRenderer.DrawText(g, items[i].Name.Length > 0 ? items[i].Name[..1] : "?", Ui.Strong, frame, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            else TextRenderer.DrawText(g, items[i].Name.Length > 0 ? items[i].Name[..1] : "?", Ui.Strong, frame, Theme.SideMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             var gone = items[i].Sold > 0;
             if (gone) g.FillRectangle(veil, frame);
             TextRenderer.DrawText(g, Ui.Clock(items[i].Time), Ui.Caps, new Rectangle(left - Theme.S(4), top + icon + Theme.S(2), icon + Theme.S(8), Theme.S(16)), gone ? Theme.Border : Theme.Muted, Ui.Raw | TextFormatFlags.HorizontalCenter);
@@ -69,47 +61,119 @@ static class Blocks
         return rows * cellHeight;
     }
 
-    public static void Tile(Graphics g, Rectangle bounds, string caption, string value, string note, Color color, Font valueFont)
+    public static void Tile(Graphics g, Rectangle bounds, string caption, string value, string note, Color color, Tone? noteTone = null, bool dark = false)
     {
-        Ui.Card(g, bounds, Theme.Card);
+        Sheet.Draw(g, bounds, dark ? Theme.Side : Theme.Card);
+        var faint = dark ? Theme.SideMuted : Theme.Muted;
         var left = bounds.X + Theme.S(14);
-        TextRenderer.DrawText(g, caption, Ui.Small, new Rectangle(left, bounds.Y + Theme.S(7), bounds.Width - Theme.S(20), Theme.S(18)), Theme.Muted, Ui.Plain);
-        var size = TextRenderer.MeasureText(g, value, valueFont, Size.Empty, Ui.Raw);
-        TextRenderer.DrawText(g, value, valueFont, new Point(left - Theme.S(1), bounds.Y + Theme.S(25)), color, Ui.Raw);
-        TextRenderer.DrawText(g, note, Ui.Small, new Rectangle(left + size.Width + Theme.S(8), bounds.Y + Theme.S(37), bounds.Width - size.Width - Theme.S(30), Theme.S(18)), Theme.Muted, Ui.Plain);
+        TextRenderer.DrawText(g, caption, Ui.Small, new Rectangle(left, bounds.Y + Theme.S(8), bounds.Width - Theme.S(20), Theme.S(18)), faint, Ui.Plain);
+        TextRenderer.DrawText(g, value, Ui.Number, new Point(left - Theme.S(1), bounds.Y + Theme.S(26)), color, Ui.Raw);
+        if (note.Length == 0) return;
+        if (noteTone is { } tone)
+        {
+            var text = TextRenderer.MeasureText(g, note, Ui.Small, Size.Empty, Ui.Raw).Width + Theme.S(12);
+            var plate = new Rectangle(left - Theme.S(1), bounds.Y + Theme.S(53), Math.Min(text, bounds.Width - Theme.S(20)), Theme.S(20));
+            Ui.Fill(g, plate, Plates.Back(tone));
+            TextRenderer.DrawText(g, note, Ui.Small, Rectangle.Inflate(plate, -Theme.S(6), 0), Plates.Ink(tone), Ui.Plain | TextFormatFlags.VerticalCenter);
+            return;
+        }
+        TextRenderer.DrawText(g, note, Ui.Small, new Rectangle(left, bounds.Y + Theme.S(54), bounds.Width - Theme.S(20), Theme.S(18)), faint, Ui.Plain);
     }
 
-    public static int Kinds(Graphics? g, List<KindShare> kinds, List<DeathCause> causes, int x, int y, int width)
+    public static IEnumerable<Rectangle> Row(int width, int height, int count)
     {
-        var rows = kinds.Select(k => new BarRow(char.ToUpperInvariant(k.Title[0]) + k.Title[1..], k.Percent, Theme.Gold, $"{k.Percent:0}%")).ToList();
-        var height = Bars(g, rows, x, y, width, Theme.S(190), Theme.S(52));
-        if (causes.Count == 0) return height;
-        height += Theme.S(8);
-        return height + Text(g, L.T("Чаще всего: ", "Most often: ") + string.Join("; ", causes.Select(StatsCalculator.Describe)) + ".", Ui.Text, Theme.Muted, x, y + height, width);
+        return Cells(width, height, Enumerable.Repeat(1, count).ToArray());
     }
 
-    public static int Items(Graphics? g, string dataDir, IEnumerable<DefenseItem> items, int x, int y, int width, bool headings)
+    public static IEnumerable<Rectangle> Cells(int width, int height, int[] shares)
     {
-        var pad = Theme.S(14);
+        var bleed = Theme.S(6);
+        var gap = Theme.S(10);
+        var room = width - bleed * 2 - gap * (shares.Length - 1);
+        var whole = shares.Sum();
+        var left = bleed;
+        for (var i = 0; i < shares.Length; i++)
+        {
+            var cell = i == shares.Length - 1 ? width - bleed - left : room * shares[i] / whole;
+            yield return new Rectangle(left, 0, cell, height - Theme.S(8));
+            left += cell + gap;
+        }
+    }
+
+    public static Rectangle RowBounds(int x, int y, int width)
+    {
+        var bleed = Theme.S(6);
+        return new Rectangle(x - bleed, y, width + bleed * 2, TileHeight + Theme.S(8));
+    }
+
+    public static int TileHeight => Theme.S(78);
+
+    public static int Section(Graphics? g, string text, int x, int y, int width)
+    {
+        var height = Theme.S(26);
+        if (g != null && Seen(g, y, height))
+        {
+            Ui.Fill(g, new Rectangle(x, y, width, height), Theme.Plate);
+            Ui.Fill(g, new Rectangle(x, y, Theme.S(7), height), Theme.Side);
+            TextRenderer.DrawText(g, text, Ui.Caps, new Rectangle(x + Theme.S(17), y, width - Theme.S(24), height), Theme.Text, Ui.Plain | TextFormatFlags.VerticalCenter);
+        }
+        return height + Theme.S(9);
+    }
+
+    public static Color KindColor(string kind)
+    {
+        return kind switch
+        {
+            DamageKind.Bullet => Theme.Accent,
+            DamageKind.Melee => Theme.Muted,
+            _ => Theme.Link,
+        };
+    }
+
+    public static void Shares(Graphics g, List<KindShare> kinds, Rectangle bounds, bool labels)
+    {
+        var whole = Math.Max(1, kinds.Sum(k => k.Percent));
+        var left = bounds.X;
+        for (var i = 0; i < kinds.Count; i++)
+        {
+            var width = i == kinds.Count - 1 ? bounds.Right - left : (int)Math.Round(bounds.Width * kinds[i].Percent / whole);
+            var part = new Rectangle(left, bounds.Y, width, bounds.Height);
+            Ui.Fill(g, part, KindColor(kinds[i].Kind));
+            left += width;
+            if (!labels) continue;
+            var pad = Theme.S(7);
+            var share = $"{kinds[i].Percent:0}%";
+            foreach (var text in new[] { $"{DamageKind.Short(kinds[i].Kind)} {share}", share })
+            {
+                if (TextRenderer.MeasureText(g, text, Ui.Small, Size.Empty, Ui.Raw).Width + pad * 2 > width) continue;
+                TextRenderer.DrawText(g, text, Ui.Small, new Rectangle(part.X + pad, part.Y, width - pad, part.Height), Theme.OnAccent, Ui.Raw | TextFormatFlags.VerticalCenter);
+                break;
+            }
+        }
+    }
+
+    public static int Kinds(Graphics? g, List<KindShare> kinds, List<DeathCause> causes, int x, int y, int width, bool heroes)
+    {
+        if (kinds.Count == 0) return 0;
+        var bar = Theme.S(22);
+        if (g != null && Seen(g, y, bar)) Shares(g, kinds, new Rectangle(x, y, width, bar), true);
+        var height = bar + Theme.S(8);
+        return height + Plates.Flow(g, causes.Select(c => new Chip(heroes && c.Hero.Length > 0 ? $"{c.Name} — {c.Hero}" : c.Name, Tone.Plain, $"{c.Percent:0}%")), x, y + height, width) + Theme.S(3);
+    }
+
+    public static int Items(Graphics? g, string dataDir, IEnumerable<DefenseItem> items, int x, int y, int width, bool headings, bool lacking, HoverTips? tips)
+    {
         var start = y;
         foreach (var group in items.GroupBy(i => i.Against))
         {
-            if (headings)
-            {
-                y += Theme.S(6);
-                y += Text(g, group.Key, Ui.Strong, Theme.Gold, x, y, width) + Theme.S(6);
-            }
+            if (headings) y += Section(g, group.Key.ToUpperInvariant(), x, y, width);
             foreach (var item in group)
             {
-                var height = ItemPainter.Measure(item, width - pad * 2);
-                var card = new Rectangle(x, y, width, height + pad * 2);
-                if (g != null && Seen(g, card.Y, card.Height))
-                {
-                    Ui.Card(g, card, Theme.Card);
-                    ItemPainter.Draw(g, new Rectangle(card.X + pad, card.Y + pad, card.Width - pad * 2, height), item, Pictures.Item(dataDir, item.Class), false);
-                }
-                y += card.Height + Theme.S(8);
+                var height = ItemPainter.Draw(g, item, Pictures.Item(dataDir, item.Class), x, y, width, lacking);
+                tips?.Add(new Rectangle(x, y, width, height), ItemPainter.Tip(item));
+                y += height + Theme.S(8);
             }
+            if (headings) y += Theme.S(6);
         }
         return y - start;
     }

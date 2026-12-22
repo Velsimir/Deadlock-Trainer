@@ -9,16 +9,19 @@ public sealed class SettingsPage : PageBase
     sealed record Row(Label Caption, Control[] Controls, Label? Hint, int Height);
 
     readonly LauncherSettings _settings;
-    readonly Panel _panel = new() { AutoScroll = true, BackColor = Theme.Back };
+    readonly Panel _content = new() { BackColor = Theme.Clip };
+    readonly List<Rectangle> _blocks = new();
+    readonly ScrollSheet _panel;
     readonly List<Row> _rows = new();
     readonly TextField _account;
     readonly Label _accountHint;
-    readonly Label _deadlock = new() { UseMnemonic = false, Font = Ui.Text, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+    readonly Label _deadlock = new() { UseMnemonic = false, Font = Ui.Text, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Theme.S(8), 0, 0, 0) };
 
-    public SettingsPage(LauncherSettings settings, Func<bool> pickDeadlock) : base(L.T("Настройки", "Settings"))
+    public SettingsPage(LauncherSettings settings, Func<bool> pickDeadlock) : base(L.T("Дело: настройки", "Case: settings"), "page-settings")
     {
         _settings = settings;
-        Ui.DarkScroll(_panel);
+        _content.Paint += (_, e) => DrawBlocks(e.Graphics);
+        _panel = new ScrollSheet(_content);
         Controls.Add(_panel);
 
         var app = new Picker(L.T("Приложение", "App")) { Width = Theme.S(200) };
@@ -75,6 +78,7 @@ public sealed class SettingsPage : PageBase
             Button(L.T("Папка с данными", "Data folder"), () => OpenFolder(settings.DataDir)),
             Button(L.T("Папка с журналами", "Log folder"), () => OpenFolder(settings.LogDir)));
 
+        Subtitle(L.T("Изменения сохраняются сразу", "Changes are saved at once"));
         ShowValues();
     }
 
@@ -84,35 +88,54 @@ public sealed class SettingsPage : PageBase
 
     protected override void Place()
     {
-        _panel.SetBounds(Pad, Top1, Inner + Pad, Height - Top1 - Theme.S(8));
-        var offset = _panel.AutoScrollPosition.Y;
-        var top = Theme.S(4) + offset;
+        _panel.SetBounds(Pad, Top1, Inner, Height - Top1 - Theme.S(20));
+        var edge = Theme.S(20);
+        var room = _panel.Room - Theme.S(8);
+        var top = 0;
+        _blocks.Clear();
         var gap = Theme.S(12);
         foreach (var row in _rows)
         {
-            row.Caption.Location = new Point(0, top);
-            top += Theme.S(24);
-            var left = 0;
+            var start = top;
+            top += Theme.S(9);
+            row.Caption.Location = new Point(edge, top);
+            top += Theme.S(23);
+            var left = edge;
             if (row.Controls[0] is Toggle)
             {
-                for (var i = 0; i < row.Controls.Length; i++) row.Controls[i].SetBounds(0, top + Theme.S(32) * i, Math.Min(Inner, Theme.S(560)), Theme.ControlHeight);
+                for (var i = 0; i < row.Controls.Length; i++) row.Controls[i].SetBounds(edge, top + Theme.S(32) * i, Math.Min(room - edge, Theme.S(560)), Theme.ControlHeight);
             }
             else
             {
                 foreach (var control in row.Controls)
                 {
                     control.Location = new Point(left, top);
-                    if (control == _deadlock) control.Size = new Size(Inner - left, Theme.ControlHeight);
+                    if (control == _deadlock) control.Size = new Size(room - left, Theme.ControlHeight);
                     left = control.Right + (control is FlatButton && control != row.Controls[^1] || control is Picker ? Theme.S(8) : gap);
                 }
             }
             if (row.Hint != null)
             {
-                var width = Inner - left - Theme.S(4);
+                var width = room - left - Theme.S(4);
                 var height = TextRenderer.MeasureText(row.Hint.Text, row.Hint.Font, new Size(width, 0), Ui.Wrap).Height;
                 row.Hint.SetBounds(left + Theme.S(4), top + Math.Max(0, (Theme.ControlHeight - height) / 2), width, height + Theme.S(4));
             }
-            top += row.Height + Theme.S(18);
+            top += row.Height + Theme.S(9);
+            _blocks.Add(new Rectangle(0, start, _panel.Room, top - start));
+            top += Theme.S(8);
+        }
+        _content.Size = new Size(_panel.Room, top);
+        _content.Invalidate();
+    }
+
+    void DrawBlocks(Graphics g)
+    {
+        Ui.Fill(g, new Rectangle(Point.Empty, _content.Size), Theme.Card);
+        foreach (var block in _blocks)
+        {
+            Ui.Fill(g, block, Theme.Clip);
+            Ui.Outline(g, new Rectangle(block.X, block.Y, block.Width - 1, block.Height - 1), Theme.Track);
+            Ui.Fill(g, new Rectangle(block.X, block.Y, Theme.S(7), block.Height), Theme.Side);
         }
     }
 
@@ -120,16 +143,16 @@ public sealed class SettingsPage : PageBase
     {
         var title = new Label { UseMnemonic = false, Text = caption, Font = Ui.Caps, ForeColor = Theme.Muted, AutoSize = true, Margin = Padding.Empty };
         var note = hint == null ? null : new Label { UseMnemonic = false, Text = hint, Font = Ui.Small, ForeColor = Theme.Muted };
-        _panel.Controls.Add(title);
-        _panel.Controls.AddRange(controls);
-        if (note != null) _panel.Controls.Add(note);
+        _content.Controls.Add(title);
+        _content.Controls.AddRange(controls);
+        if (note != null) _content.Controls.Add(note);
         _rows.Add(new Row(title, controls, note, Theme.S(height)));
         return note;
     }
 
     static FlatButton Button(string text, Action click)
     {
-        var button = Ui.Flat(text, Theme.Card, Theme.CardHover, Theme.Text, Ui.Small);
+        var button = Ui.Flat(text, Theme.Card, Theme.CardHover, Theme.Text, Ui.SmallButton);
         button.Width = button.FitWidth;
         button.Click += (_, _) => click();
         return button;
@@ -156,7 +179,8 @@ public sealed class SettingsPage : PageBase
     void ShowValues()
     {
         _deadlock.Text = _settings.DeadlockFound ? _settings.DeadlockDir : L.T("Не найдена — укажи папку …\\steamapps\\common\\Deadlock", "Not found — choose the folder …\\steamapps\\common\\Deadlock");
-        _deadlock.ForeColor = _settings.DeadlockFound ? Theme.Text : Theme.Error;
+        _deadlock.ForeColor = _settings.DeadlockFound ? Theme.GoodInk : Theme.BadInk;
+        _deadlock.BackColor = _settings.DeadlockFound ? Theme.GoodSoft : Theme.BadSoft;
         var found = SteamLocator.FindAccountId(_settings.SteamExe);
         _accountHint.Text = _settings.SteamAccountId != 0
             ? L.T("Номер задан вручную. Очисти поле — лаунчер возьмёт последнего вошедшего в Steam на этом компьютере.", "Set by hand. Clear the field to use the last account signed in to Steam on this computer.")
@@ -186,7 +210,8 @@ public sealed class SettingsPage : PageBase
 
     void Saved()
     {
-        Subtitle(L.T("Сохранено в", "Saved at") + $" {DateTime.Now:HH:mm:ss}", Theme.AccentHover);
+        Subtitle("");
+        Marks(new Chip(L.T("Сохранено в", "Saved at"), Tone.Good, $"{DateTime.Now:HH:mm:ss}"));
         Changed?.Invoke();
     }
 

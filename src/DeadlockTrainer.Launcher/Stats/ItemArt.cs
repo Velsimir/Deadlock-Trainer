@@ -68,66 +68,106 @@ public static class Pictures
 
 public static class ItemPainter
 {
-    static int Icon => Theme.S(52);
-    static int Gap => Theme.S(12);
+    static int Stripe => Theme.S(7);
+    static int Icon => Theme.S(62);
+    static int IconLeft => Theme.S(17);
+    static int TextLeft => Theme.S(92);
 
-    public static int Measure(DefenseItem item, int width)
+    public static string Tip(DefenseItem item)
     {
-        var textWidth = width - Icon - Gap;
-        var height = Theme.S(22) + Line(item.Note, Ui.Small, textWidth) + Line(item.Ally, Ui.Small, textWidth) + Line(item.Owned, Ui.Small, textWidth) + Line(item.Stats, Ui.Text, textWidth) + Line(item.Description, Ui.Small, textWidth);
-        return Math.Max(Icon, height);
+        return string.Join("\n\n", new[] { item.Description, item.Note }.Where(t => t.Length > 0));
     }
 
-    public static void Draw(Graphics g, Rectangle bounds, DefenseItem item, Image? image, bool compact)
+    public static int Draw(Graphics? g, DefenseItem item, Image? image, int x, int y, int width, bool lacking)
     {
-        var icon = compact ? Math.Min(Icon, bounds.Height) : Icon;
-        var frame = new Rectangle(bounds.X, bounds.Y, icon, icon);
-        Ui.Card(g, frame, Theme.Track);
-        if (image != null)
-        {
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            var inset = Theme.S(4);
-            g.DrawImage(image, new Rectangle(frame.X + inset, frame.Y + inset, frame.Width - inset * 2, frame.Height - inset * 2));
-        }
-        else
-        {
-            TextRenderer.DrawText(g, item.Name.Length > 0 ? item.Name[..1] : "?", Ui.Heading, frame, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
+        var (number, caption, detail) = Figure(item);
+        var side = number.Length == 0 ? 0 : new[] { Wide(number, Ui.Number), Wide(caption, Ui.Small), Wide(detail, Ui.Small) }.Max();
+        var room = width - TextLeft - Theme.S(12) - (side == 0 ? 0 : side + Theme.S(12));
+        var stats = item.Stats.Split(" · ", StringSplitOptions.RemoveEmptyEntries).Select(s => new Chip(s, s[0] is '-' or '−' ? Tone.Bad : Tone.Good)).ToList();
+        var verdicts = Verdicts(item, lacking).ToList();
+        var top = y + Theme.S(38);
+        var statsHeight = Plates.Flow(null, stats, x + TextLeft, top, room);
+        var bottom = top + statsHeight + Plates.Flow(null, verdicts, x + TextLeft, top + statsHeight, room);
+        var height = Math.Max(Theme.S(104), bottom - y + Theme.S(6));
+        if (g == null || !Blocks.Seen(g, y, height)) return height;
 
-        var x = bounds.X + icon + Gap;
-        var width = bounds.Right - x;
-        var y = bounds.Y;
-        var cost = item.Cost > 0 ? L.T($"{item.Cost} душ", $"{item.Cost} souls") : "";
-        if (compact)
-        {
-            TextRenderer.DrawText(g, item.Name, Ui.Strong, new Rectangle(x, y + Theme.S(2), width, Theme.S(20)), Theme.Text, Ui.Plain);
-            var costSize = cost.Length == 0 ? 0 : TextRenderer.MeasureText(g, cost, Ui.Small, Size.Empty, Ui.Raw).Width + Theme.S(8);
-            if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Point(x, y + Theme.S(23)), Theme.Gold, Ui.Raw);
-            TextRenderer.DrawText(g, item.Short.Length > 0 ? item.Short : item.Stats.Length > 0 ? item.Stats : item.Description, Ui.Small, new Rectangle(x + costSize, y + Theme.S(23), width - costSize, Theme.S(18)), Theme.Muted, Ui.Plain);
-            return;
-        }
+        Ui.Fill(g, new Rectangle(x, y, width, height), Theme.Clip);
+        Ui.Outline(g, new Rectangle(x, y, width - 1, height - 1), Theme.Track);
+        Ui.Fill(g, new Rectangle(x, y, Stripe, height), Edge(verdicts));
+        Square(g, new Rectangle(x + IconLeft, y + Theme.S(13), Icon, Icon), item, image, Theme.Frame);
+        if (item.Cost > 0) TextRenderer.DrawText(g, item.Cost.ToString(), Ui.SmallButton, new Rectangle(x + IconLeft, y + Theme.S(79), Icon, Theme.S(18)), Theme.Muted, Ui.Raw | TextFormatFlags.HorizontalCenter);
+        TextRenderer.DrawText(g, item.Name, Ui.ItemName, new Rectangle(x + TextLeft - 1, y + Theme.S(10), room + Theme.S(8), Theme.S(24)), Theme.Text, Ui.Plain);
+        Plates.Flow(g, stats, x + TextLeft, top, room);
+        Plates.Flow(g, verdicts, x + TextLeft, top + statsHeight, room);
+        if (side == 0) return height;
 
-        var costWidth = cost.Length == 0 ? 0 : TextRenderer.MeasureText(g, cost, Ui.Small, Size.Empty, Ui.Raw).Width;
-        TextRenderer.DrawText(g, item.Name, Ui.Strong, new Rectangle(x, y, width - costWidth - Theme.S(8), Theme.S(20)), Theme.Text, Ui.Plain);
-        if (cost.Length > 0) TextRenderer.DrawText(g, cost, Ui.Small, new Rectangle(bounds.Right - costWidth, y + Theme.S(1), costWidth, Theme.S(20)), Theme.Gold, Ui.Raw);
-        y += Theme.S(22);
-
-        y += Part(g, item.Note, Ui.Small, Theme.Gold, x, y, width);
-        y += Part(g, item.Ally, Ui.Small, Theme.Text, x, y, width);
-        y += Part(g, item.Owned, Ui.Small, item.Have ? Theme.AccentHover : Theme.Error, x, y, width);
-        y += Part(g, item.Stats, Ui.Text, Theme.AccentHover, x, y, width);
-        Part(g, item.Description, Ui.Small, Theme.Muted, x, y, width);
-    }
-
-    static int Part(Graphics g, string text, Font font, Color color, int x, int y, int width)
-    {
-        var height = Line(text, font, width);
-        if (height > 0) TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, height), color, Ui.Wrap);
+        var edge = x + width - Theme.S(12) - side;
+        TextRenderer.DrawText(g, number, Ui.Number, new Rectangle(edge, y + Theme.S(7), side, Theme.S(30)), Theme.Text, Ui.Raw | TextFormatFlags.Right);
+        TextRenderer.DrawText(g, caption, Ui.Small, new Rectangle(edge, y + Theme.S(38), side, Theme.S(18)), Theme.Muted, Ui.Raw | TextFormatFlags.Right);
+        TextRenderer.DrawText(g, detail, Ui.Small, new Rectangle(edge, y + Theme.S(55), side, Theme.S(18)), Theme.Muted, Ui.Raw | TextFormatFlags.Right);
         return height;
     }
 
-    static int Line(string text, Font font, int width)
+    public static void Square(Graphics g, Rectangle frame, DefenseItem item, Image? image, Color back)
     {
-        return text.Length == 0 ? 0 : TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue), Ui.Wrap).Height + Theme.S(2);
+        Ui.Fill(g, frame, back);
+        if (image == null)
+        {
+            TextRenderer.DrawText(g, item.Name.Length > 0 ? item.Name[..1] : "?", Ui.Heading, frame, Theme.SideMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(image, Rectangle.Inflate(frame, -Theme.S(4), -Theme.S(4)));
+    }
+
+    static (string Number, string Caption, string Detail) Figure(DefenseItem item)
+    {
+        if (item is { Share: > 0, Usual: > 0 }) return ("×" + Short(item.Share / item.Usual), L.T("чаще обычного", "the usual rate"), L.T($"{Short(item.Share)}% против {Short(item.Usual)}%", $"{Short(item.Share)}% vs {Short(item.Usual)}%"));
+        if (item is { Missing: true, Total: > 0 }) return ($"{100.0 * item.Count / item.Total:0}%", L.T("матчей без него", "matches without it"), "");
+        return ("", "", "");
+    }
+
+    static IEnumerable<Chip> Verdicts(DefenseItem item, bool lacking)
+    {
+        if (item.Total > 0)
+        {
+            var of = L.T($"{item.Count} из {item.Total}", $"{item.Count} of {item.Total}");
+            if (item.Missing) yield return new Chip(L.T("Не хватало в ", "Missing in ") + of, Tone.BadSolid);
+            else if (item.Count == 0) yield return new Chip(L.T("Не куплен ни разу · ", "Never bought · ") + of, Tone.BadSolid);
+            else yield return new Chip(L.T("Куплен в ", "Bought in ") + of, item.Have ? Tone.GoodSolid : item.Count * 4 >= item.Total ? Tone.Mid : Tone.BadSolid);
+        }
+        else if (item.Owned.Length > 0)
+        {
+            yield return new Chip(item.Owned.TrimEnd('.'), item.Have ? Tone.GoodSolid : Tone.BadSolid);
+        }
+        else if (item.Ally.Length > 0)
+        {
+            yield return new Chip(item.Ally.TrimEnd('.'), Tone.Mid);
+        }
+        else if (lacking)
+        {
+            yield return new Chip(L.T("Не куплен", "Not bought"), Tone.BadSolid);
+        }
+    }
+
+    static Color Edge(List<Chip> verdicts)
+    {
+        if (verdicts.Count == 0) return Theme.Border;
+        return verdicts[0].Tone switch
+        {
+            Tone.GoodSolid => Theme.Good,
+            Tone.Mid => Theme.Mid,
+            _ => Theme.Error,
+        };
+    }
+
+    static string Short(double value)
+    {
+        return value.ToString("0.#", L.Culture);
+    }
+
+    static int Wide(string text, Font font)
+    {
+        return text.Length == 0 ? 0 : TextRenderer.MeasureText(text, font, Size.Empty, Ui.Raw).Width;
     }
 }

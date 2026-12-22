@@ -37,6 +37,7 @@ static class Program
         if (itemsShot != null)
         {
             var report = StatsService.ReadReport(settings.DataDir);
+            if (report is { Version: not StatsReport.CurrentVersion }) report = StatsData.Load(settings, report)?.Build(new MatchFilter()) ?? report;
             if (report == null) return 1;
             var lane = int.TryParse(ArgumentAfter(args, "--lane"), out var laneNumber) ? laneNumber : 0;
             var advice = report.Advice.FirstOrDefault(a => a.Kind == AdviceKind.Survival && a.Lane == lane);

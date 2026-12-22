@@ -24,6 +24,11 @@ public static class TrainingResults
 {
     const string FileName = "results.jsonl";
 
+    public static DateTime ChangedAt(string dataDir)
+    {
+        return File.GetLastWriteTimeUtc(Path.Combine(dataDir, FileName));
+    }
+
     public static List<DrillRun> ReadDrills(string dataDir)
     {
         var result = new List<DrillRun>();
@@ -104,19 +109,20 @@ public sealed class ResultsPage : PageBase
     const int Recent = 5;
 
     readonly LauncherSettings _settings;
-    readonly Label _empty = new() { UseMnemonic = false, Font = new Font("Segoe UI", 11f), ForeColor = Theme.Muted };
+    readonly BoardLabel _empty = new(Fonts.Large, Theme.Light, true);
     readonly Picker _target = new(L.T("Цель", "Target"));
     readonly Picker _move = new(L.T("Бот", "Bot"));
     readonly Picker _drill = new(L.T("Режим", "Mode"));
     readonly DrillTiles _drillTiles = new();
     readonly DrillTable _drillTable = new();
     readonly ResultTiles _tiles = new();
-    readonly Panel _panel = new() { AutoScroll = true, BackColor = Theme.Back };
+    readonly ScrollSheet _panel;
+    readonly ScrollSheet _drillPanel;
     readonly ResultTable _table = new();
     List<DrillRun> _drills = new();
     List<AimRun> _runs = new();
 
-    public ResultsPage(LauncherSettings settings) : base(L.T("Результаты", "Results"))
+    public ResultsPage(LauncherSettings settings) : base(L.T("Дело: результаты", "Case: results"), "page-results")
     {
         _settings = settings;
         var all = L.T("все", "all");
@@ -130,9 +136,9 @@ public sealed class ResultsPage : PageBase
         _move.SetOptions(new[] { (all, "") }.Concat(AimOptions.Moves), "");
         _move.Changed += Render;
         _empty.Text = L.T("Результатов пока нет. Они появятся здесь после первой тренировки.", "No results yet. They will appear here after your first training.");
-        Ui.DarkScroll(_panel);
-        _panel.Controls.AddRange([_table, _drillTable]);
-        Controls.AddRange([_drill, _target, _move, _empty, _tiles, _drillTiles, _panel]);
+        _panel = new ScrollSheet(_table);
+        _drillPanel = new ScrollSheet(_drillTable);
+        Controls.AddRange([_drill, _target, _move, _empty, _tiles, _drillTiles, _panel, _drillPanel]);
         Reload();
     }
 
@@ -146,12 +152,14 @@ public sealed class ResultsPage : PageBase
         }
         var top = Top1 + Theme.ControlHeight + Theme.S(12);
         _empty.SetBounds(Pad, top + Theme.S(14), Math.Min(Inner, Theme.S(620)), Theme.S(80));
-        _tiles.SetBounds(Pad, top, Inner, Theme.S(68));
+        _tiles.Bounds = Blocks.RowBounds(Pad, top, Inner);
         _drillTiles.Bounds = _tiles.Bounds;
-        top = _tiles.Bottom + Theme.S(12);
-        _panel.SetBounds(Pad, top, Inner, Height - top - Theme.S(14));
-        _table.Width = Inner - SystemInformation.VerticalScrollBarWidth - Theme.S(6);
-        _drillTable.Width = _table.Width;
+        top += Blocks.TileHeight + Theme.S(16);
+        var room = Height - top - Theme.S(20);
+        _panel.SetBounds(Pad, top, Inner, Math.Min(room, _panel.FullHeight));
+        _drillPanel.SetBounds(Pad, top, Inner, Math.Min(room, _drillPanel.FullHeight));
+        _table.Width = _panel.Room;
+        _drillTable.Width = _drillPanel.Room;
     }
 
     public void Reload()
@@ -170,8 +178,7 @@ public sealed class ResultsPage : PageBase
     void Render()
     {
         var aim = _drill.Value == TrainingMode.AimKey;
-        _table.Visible = aim;
-        _drillTable.Visible = !aim;
+        _drillPanel.Visible = !aim;
         if (!aim)
         {
             RenderDrill();
@@ -187,10 +194,11 @@ public sealed class ResultsPage : PageBase
         _panel.Visible = any;
         _empty.Visible = !any;
         var complete = runs.Where(r => r.Complete).ToList();
-        Subtitle(any ? Finished(runs.Count, complete.Count) : "");
+        Marks(any ? Finished(runs.Count, complete.Count) : []);
         _tiles.Display(complete, Recent);
-        _panel.AutoScrollPosition = Point.Empty;
+        _panel.ScrollTo(0);
         _table.Display(runs);
+        if (Width > 0) Place();
     }
 
     void RenderDrill()
@@ -203,32 +211,32 @@ public sealed class ResultsPage : PageBase
         _tiles.Visible = false;
         _empty.Visible = false;
         _drillTiles.Visible = true;
-        _panel.Visible = true;
-        Subtitle(Finished(runs.Count, complete.Count));
+        _panel.Visible = false;
+        Marks(Finished(runs.Count, complete.Count));
         _drillTiles.Display(complete, Recent, mode?.ScoreTitle ?? "");
-        _panel.AutoScrollPosition = Point.Empty;
+        _drillPanel.ScrollTo(0);
         _drillTable.Display(runs, mode?.ScoreTitle ?? "");
+        if (Width > 0) Place();
     }
 
-    static string Finished(int all, int complete)
+    static Chip[] Finished(int all, int complete)
     {
-        return L.T($"до конца {complete}, прервано {all - complete}", $"finished {complete}, interrupted {all - complete}");
+        return [new Chip(L.T("до конца", "finished"), Tone.Good, complete.ToString()), new Chip(L.T("прервано", "interrupted"), Tone.Plain, (all - complete).ToString())];
     }
 }
 
-sealed class DrillTiles : Control
+sealed class DrillTiles : Painted, ISheets
 {
-    static readonly Font ValueFont = new("Segoe UI Semibold", 17f);
-
     List<DrillRun> _runs = new();
     int _recent;
     string _score = "";
 
     public DrillTiles()
     {
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Back;
     }
+
+    public IEnumerable<Rectangle> Sheets => Blocks.Row(Width, Height, 4);
 
     public void Display(List<DrillRun> runs, int recent, string score)
     {
@@ -240,31 +248,25 @@ sealed class DrillTiles : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
-
-        var gap = Theme.S(10);
-        var width = (Width - gap * 3) / 4;
-        Rectangle Cell(int index) => new((width + gap) * index, 0, width - 1, Height - 1);
+        var g = Prepare(e, Theme.Back);
+        var cells = Blocks.Row(Width, Height, 4).ToArray();
 
         var last = _runs.Take(_recent).ToList();
         var before = _runs.Skip(_recent).Take(_recent).ToList();
         var best = _runs.MaxBy(r => r.Score);
         var latest = _runs.FirstOrDefault();
-        Blocks.Tile(g, Cell(0), L.T("Тренировок до конца", "Finished trainings"), _runs.Count.ToString(), _runs.Count > 0 ? L.T($"минут {_runs.Sum(r => r.Seconds) / 60:0}", $"{_runs.Sum(r => r.Seconds) / 60:0} min") : "", Theme.Gold, ValueFont);
-        Blocks.Tile(g, Cell(1), _score + L.T(": рекорд", ": record"), best == null ? "—" : $"{best.Score:0}", best == null ? "" : $"{best.Time:dd.MM HH:mm}", Theme.AccentHover, ValueFont);
+        Blocks.Tile(g, cells[0], L.T("Тренировок до конца", "Finished trainings"), _runs.Count.ToString(), _runs.Count > 0 ? L.T($"минут {_runs.Sum(r => r.Seconds) / 60:0}", $"{_runs.Sum(r => r.Seconds) / 60:0} min") : "", Theme.Text);
+        Blocks.Tile(g, cells[1], _score + L.T(": рекорд", ": record"), best == null ? "—" : $"{best.Score:0}", best == null ? "" : $"{best.Time:dd.MM HH:mm}", Theme.DarkGood, null, true);
         var average = last.Count == 0 ? 0 : last.Average(r => r.Score);
         var change = before.Count == 0 ? L.T("раньше данных нет", "no earlier data") : (average - before.Average(r => r.Score)).ToString("+0.0;−0.0", L.Culture) + L.T($" к прошлым {before.Count}", $" vs previous {before.Count}");
-        Blocks.Tile(g, Cell(2), _score + L.T($", последние {Math.Max(1, last.Count)}", $", last {Math.Max(1, last.Count)}"), last.Count == 0 ? "—" : $"{average:0.#}", last.Count == 0 ? "" : change, Theme.Gold, ValueFont);
-        Blocks.Tile(g, Cell(3), L.T("Последняя", "Latest"), latest == null ? "—" : $"{latest.Score:0}", latest == null ? "" : $"{latest.Time:dd.MM HH:mm}", Theme.Gold, ValueFont);
+        Blocks.Tile(g, cells[2], _score + L.T($", последние {Math.Max(1, last.Count)}", $", last {Math.Max(1, last.Count)}"), last.Count == 0 ? "—" : $"{average:0.#}", last.Count == 0 ? "" : change, Theme.Text, before.Count == 0 ? null : average >= before.Average(r => r.Score) ? Tone.Good : Tone.Bad);
+        Blocks.Tile(g, cells[3], L.T("Последняя", "Latest"), latest == null ? "—" : $"{latest.Score:0}", latest == null ? "" : $"{latest.Time:dd.MM HH:mm}", Theme.Text);
     }
 }
 
 sealed class DrillTable : Control
 {
-    static int Row => Theme.S(76);
+    static int Row => Theme.S(90);
     static int Header => Theme.S(26);
     static int DateWidth => Theme.S(108);
     static int ScoreWidth => Theme.S(150);
@@ -294,7 +296,7 @@ sealed class DrillTable : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
+        g.Clear(Theme.Card);
 
         var pad = Theme.S(14);
         var setupLeft = pad + DateWidth;
@@ -316,35 +318,31 @@ sealed class DrillTable : Control
             var run = _runs[i];
             var y = Header + Row * i;
             if (y > e.ClipRectangle.Bottom || y + Row < e.ClipRectangle.Top) continue;
-            Ui.Card(g, new Rectangle(0, y + Theme.S(2), Width - 1, Row - Theme.S(4)), run.Complete ? Theme.Card : Theme.CardDisabled);
+            if (run == _best) ResultTable.Mark(g, y, Row, Width);
+            else Ui.Dashes(g, 0, y, Width);
             var color = run.Complete ? Theme.Text : Theme.Muted;
             var top = y + Theme.S(7);
             TextRenderer.DrawText(g, $"{run.Time:dd.MM HH:mm}", Ui.Text, new Rectangle(pad, top, DateWidth, Line), color, Ui.Plain | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(g, L.Stored(run.Setup), Ui.Strong, new Rectangle(setupLeft, top, wide, Line), color, Ui.Plain | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, $"{run.Score:0}", Ui.Heading, new Rectangle(scoreLeft, top - Theme.S(2), ScoreWidth, Line + Theme.S(8)), run == _best ? Theme.Gold : color, Ui.Plain | TextFormatFlags.VerticalCenter);
-            var tail = run == _best ? L.T("рекорд", "record") : run.Complete ? "" : L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s");
-            if (tail.Length > 0) TextRenderer.DrawText(g, tail, Ui.Small, new Rectangle(scoreLeft, top + Line + Theme.S(8), ScoreWidth, Line), run == _best ? Theme.Gold : Theme.Muted, Ui.Plain | TextFormatFlags.VerticalCenter);
-
-            var details = run.Rows.Skip(1).Select(r => $"{L.Stored(r.Label)}: {L.Stored(r.Value)}").ToList();
-            var half = Math.Min(3, (details.Count + 1) / 2);
-            TextRenderer.DrawText(g, string.Join("    ", details.Take(half)), Ui.Small, new Rectangle(setupLeft, top + Line, wide, Line), Theme.Muted, Ui.Plain | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, string.Join("    ", details.Skip(half)), Ui.Small, new Rectangle(setupLeft, top + Line * 2, wide, Line), Theme.Muted, Ui.Plain | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, $"{run.Score:0}", Ui.Heading, new Rectangle(scoreLeft, top - Theme.S(2), ScoreWidth, Line + Theme.S(8)), run == _best ? Theme.GoodInk : color, Ui.Plain | TextFormatFlags.VerticalCenter);
+            var tail = run == _best ? new Chip(L.T("рекорд", "record"), Tone.GoodSolid) : run.Complete ? default : new Chip(L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s"));
+            if (tail.Text != null) Plates.Draw(g, tail, scoreLeft, top + Line + Theme.S(8));
+            Plates.Flow(g, run.Rows.Skip(1).Select(r => new Chip(L.Stored(r.Label), Tone.Plain, L.Stored(r.Value))), setupLeft, top + Line + Theme.S(4), wide, 2);
         }
     }
 }
 
-sealed class ResultTiles : Control
+sealed class ResultTiles : Painted, ISheets
 {
-    static readonly Font ValueFont = new("Segoe UI Semibold", 17f);
-
     List<AimRun> _runs = new();
     int _recent;
 
     public ResultTiles()
     {
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Back;
     }
+
+    public IEnumerable<Rectangle> Sheets => Blocks.Row(Width, Height, 4);
 
     public void Display(List<AimRun> runs, int recent)
     {
@@ -355,24 +353,18 @@ sealed class ResultTiles : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
-
-        var gap = Theme.S(10);
-        var width = (Width - gap * 3) / 4;
-        Rectangle Cell(int index) => new((width + gap) * index, 0, width - 1, Height - 1);
+        var g = Prepare(e, Theme.Back);
+        var cells = Blocks.Row(Width, Height, 4).ToArray();
 
         var last = _runs.Take(_recent).ToList();
         var before = _runs.Skip(_recent).Take(_recent).ToList();
         var best = _runs.MaxBy(r => r.Accuracy);
-        Blocks.Tile(g, Cell(0), L.T("Тренировок до конца", "Finished trainings"), _runs.Count.ToString(), _runs.Count > 0 ? L.T("выстрелов ", "shots ") + _runs.Sum(r => r.Shots).ToString("N0", L.Culture) : "", Theme.Gold, ValueFont);
-        Blocks.Tile(g, Cell(1), L.T("Лучшая меткость", "Best accuracy"), best == null ? "—" : $"{best.Accuracy:0}%", best == null ? "" : $"{best.Time:dd.MM} · {AimOptions.Name(AimOptions.Targets, best.Target)}, {AimOptions.Name(AimOptions.Moves, best.Move)}", Theme.AccentHover, ValueFont);
+        Blocks.Tile(g, cells[0], L.T("Тренировок до конца", "Finished trainings"), _runs.Count.ToString(), _runs.Count > 0 ? L.T("выстрелов ", "shots ") + _runs.Sum(r => r.Shots).ToString("N0", L.Culture) : "", Theme.Text);
+        Blocks.Tile(g, cells[1], L.T("Лучшая меткость", "Best accuracy"), best == null ? "—" : $"{best.Accuracy:0}%", best == null ? "" : $"{best.Time:dd.MM} · {AimOptions.Name(AimOptions.Targets, best.Target)}, {AimOptions.Name(AimOptions.Moves, best.Move)}", Theme.DarkGood, null, true);
         var average = last.Count == 0 ? 0 : last.Average(r => r.Accuracy);
         var change = before.Count == 0 ? L.T("раньше данных нет", "no earlier data") : (average - before.Average(r => r.Accuracy)).ToString("+0.0;−0.0", L.Culture) + L.T($" п.п. к прошлым {before.Count}", $" pp vs previous {before.Count}");
-        Blocks.Tile(g, Cell(2), L.T($"Меткость, последние {Math.Max(1, last.Count)}", $"Accuracy, last {Math.Max(1, last.Count)}"), last.Count == 0 ? "—" : $"{average:0}%", last.Count == 0 ? "" : change, Theme.Gold, ValueFont);
-        Blocks.Tile(g, Cell(3), L.T($"В голову, последние {Math.Max(1, last.Count)}", $"Headshots, last {Math.Max(1, last.Count)}"), last.Count == 0 ? "—" : $"{last.Average(r => r.HeadRate):0}%", _runs.Count == 0 ? "" : L.T("лучшее ", "best ") + $"{_runs.Max(r => r.HeadRate):0}%", Theme.Gold, ValueFont);
+        Blocks.Tile(g, cells[2], L.T($"Меткость, последние {Math.Max(1, last.Count)}", $"Accuracy, last {Math.Max(1, last.Count)}"), last.Count == 0 ? "—" : $"{average:0}%", last.Count == 0 ? "" : change, Theme.Text, before.Count == 0 ? null : average >= before.Average(r => r.Accuracy) ? Tone.Good : Tone.Bad);
+        Blocks.Tile(g, cells[3], L.T($"В голову, последние {Math.Max(1, last.Count)}", $"Headshots, last {Math.Max(1, last.Count)}"), last.Count == 0 ? "—" : $"{last.Average(r => r.HeadRate):0}%", _runs.Count == 0 ? "" : L.T("лучшее ", "best ") + $"{_runs.Max(r => r.HeadRate):0}%", Theme.Text);
     }
 }
 
@@ -409,7 +401,7 @@ sealed class ResultTable : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Theme.Back);
+        g.Clear(Theme.Card);
 
         var pad = Theme.S(14);
         var x = pad;
@@ -435,7 +427,8 @@ sealed class ResultTable : Control
             var run = _runs[i];
             var y = Header + Row * i;
             if (y > e.ClipRectangle.Bottom || y + Row < e.ClipRectangle.Top) continue;
-            Ui.Card(g, new Rectangle(0, y + Theme.S(2), Width - 1, Row - Theme.S(4)), run.Complete ? Theme.Card : Theme.CardDisabled);
+            if (run == _best) Mark(g, y, Row, Width);
+            else Ui.Dashes(g, 0, y, Width);
             var color = run.Complete ? Theme.Text : Theme.Muted;
             void Cell(int column, string text, Color fore) => TextRenderer.DrawText(g, text, Ui.Text, new Rectangle(lefts[column], y, Wide(column) - Theme.S(8), Row), fore, Ui.Plain | TextFormatFlags.VerticalCenter);
 
@@ -444,13 +437,19 @@ sealed class ResultTable : Control
             Cell(2, AimOptions.Name(AimOptions.Moves, run.Move), color);
             Cell(3, AimOptions.Name(AimOptions.Locations, run.Location), color);
             var grade = run.Complete ? Ui.Grade(run.Accuracy) : Theme.Border;
-            Ui.Bar(g, new Rectangle(lefts[4], y + (Row - Theme.S(8)) / 2, Theme.S(96), Theme.S(8)), run.Accuracy, grade, false);
-            TextRenderer.DrawText(g, $"{run.Accuracy:0}%", Ui.Strong, new Rectangle(lefts[4] + Theme.S(104), y, Theme.S(52), Row), run.Complete ? grade : Theme.Muted, Ui.Raw | TextFormatFlags.VerticalCenter);
+            Ui.Bar(g, new Rectangle(lefts[4], y + (Row - Theme.S(10)) / 2, Theme.S(92), Theme.S(10)), run.Accuracy, grade, false);
+            Plates.Value(g, $"{run.Accuracy:0}%", new Rectangle(lefts[4] + Theme.S(100), y + (Row - Theme.S(20)) / 2, Theme.S(46), Theme.S(20)), run.Complete ? Plates.Grade(run.Accuracy) : Tone.Plain);
             Cell(5, $"{run.HeadRate:0}%", color);
             Cell(6, $"{run.Hits} / {run.Shots}", color);
-            var tail = run == _best ? L.T("рекорд", "record") : run.Complete ? "" : L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s");
+            var tail = run == _best ? new Chip(L.T("рекорд", "record"), Tone.GoodSolid) : run.Complete ? default : new Chip(L.T($"прервано, {run.Seconds:0} с", $"interrupted, {run.Seconds:0} s"));
             TextRenderer.DrawText(g, run.Damage.ToString(), Ui.Text, new Rectangle(lefts[7], y, Theme.S(60), Row), color, Ui.Plain | TextFormatFlags.VerticalCenter);
-            if (tail.Length > 0) TextRenderer.DrawText(g, tail, Ui.Small, new Rectangle(lefts[7] + Theme.S(56), y, Width - lefts[7] - Theme.S(66), Row), run == _best ? Theme.Gold : Theme.Muted, Ui.Raw | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            if (tail.Text != null) Plates.Draw(g, tail, Width - Plates.Width(tail) - Theme.S(6), y + (Row - Plates.Height) / 2);
         }
+    }
+
+    public static void Mark(Graphics g, int y, int height, int width)
+    {
+        Ui.Fill(g, new Rectangle(0, y, width, height), Theme.WinRow);
+        Ui.Fill(g, new Rectangle(0, y, Theme.S(7), height), Theme.Good);
     }
 }
